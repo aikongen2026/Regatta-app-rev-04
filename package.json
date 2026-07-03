@@ -1,5 +1,16 @@
-"scripts": {
-  "test": "node -e \"console.log('OK: tests skipped for Render deploy')\"",
-  "route-api": "node server/route-api.mjs",
-  "start": "node server/route-api.mjs"
+{
+  "name": "regatta-route-api",
+  "version": "29.0.0",
+  "private": true,
+  "scripts": {
+    "test": "npm run test:syntax && node tests/navigation.test.js && node tests/route-api.test.mjs",
+    "test:syntax": "node --check app.js && node --check sw.js && node --check server/route-api.mjs",
+    "test:navigation": "node tests/navigation.test.js",
+    "test:route-api": "node tests/route-api.test.mjs",
+    "route-api": "node server/route-api.mjs",
+    "start": "node server/route-api.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
 }

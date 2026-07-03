@@ -17,9 +17,9 @@ Response:
 {
   "ok": true,
   "route": [[59.20,10.76],[59.19,10.77]],
-  "source": "watermask-theta-star",
+  "source": "server-sea-route",
   "clearance": 25,
-  "grid": 45,
+  "grid": {"lat": 70, "lon": 60},
   "nodes": 130
 }
 ```
@@ -46,4 +46,4 @@ If `routeApi` is configured, the demo boat waits for the server route and does n
 
 ## Current data source
 
-`server/data/coastline-hanko.json` contains OpenStreetMap coastline ways for the Hankø area, fetched via Overpass during development. This is a watermask/coastline approach; for production-grade navigation, replace or supplement it with nautical chart data (S-57/S-101/ENC) including depth/no-go zones.
+`server/data/coastline-hanko.json` contains OpenStreetMap coastline ways for the Hankø area, fetched via Overpass during development. `server/data/land-polygons-hanko.json` mirrors the coarse client-side Hankø land mask so the backend and PWA fallback make compatible routing decisions. This is a watermask/coastline approach; for production-grade navigation, replace or supplement it with nautical chart data (S-57/S-101/ENC) including depth/no-go zones.
