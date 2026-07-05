@@ -584,19 +584,59 @@ function sendJson(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
+const DEFAULT_WIND = Object.freeze({
+  wind_speed_10m: 4.7,
+  wind_direction_10m: 177,
+  wind_gusts_10m: 4.7
+});
+
+const DEFAULT_MARINE = Object.freeze({
+  ocean_current_velocity: 0.15,
+  ocean_current_direction: 87,
+  wave_height: 0.4,
+  wave_direction: 180,
+  wave_period: 0
+});
+
+const WEATHER_CACHE = new Map();
+const WEATHER_CACHE_TTL_MS = 10 * 60 * 1000;
+const WEATHER_STALE_TTL_MS = 60 * 60 * 1000;
+const WEATHER_BACKOFF_MS = 90 * 1000;
+const WEATHER_TIMEOUT_MS = 10 * 1000;
+let openMeteoBackoffUntil = 0;
+
 async function fetchJson(url) {
-  const response = await fetch(url, {
-    headers: {
-      accept: 'application/json',
-      'user-agent': 'regatta-assistent/0.3'
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), WEATHER_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        accept: 'application/json',
+        'user-agent': 'regatta-assistent/0.30 (+https://regatta-app.onrender.com)'
+      }
+    });
+
+    if (!response.ok) {
+      const err = new Error(`HTTP ${response.status} ${response.statusText}`);
+      err.status = response.status;
+
+      if (response.status === 429) {
+        const retryAfter = Number(response.headers.get('retry-after'));
+        const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
+          ? retryAfter * 1000
+          : WEATHER_BACKOFF_MS;
+        openMeteoBackoffUntil = Math.max(openMeteoBackoffUntil, Date.now() + waitMs);
+      }
+
+      throw err;
     }
-  });
 
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status} ${response.statusText}`);
+    return response.json();
+  } finally {
+    clearTimeout(timeout);
   }
-
-  return response.json();
 }
 
 function nearestHourlyCurrent(payload) {
@@ -647,38 +687,179 @@ function normalizeMarineCurrent(marine, units = {}) {
   return out;
 }
 
-async function getWeather(lat, lon) {
-  const weatherUrl =
-    `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
-    `&current=wind_speed_10m,wind_direction_10m,wind_gusts_10m` +
-    `&hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m` +
-    `&wind_speed_unit=ms&timezone=auto&forecast_days=1&model=best_match`;
+function cloneWeatherPayload(data = {}) {
+  return {
+    ...data,
+    wind: { ...DEFAULT_WIND, ...(data.wind || {}) },
+    marine: { ...DEFAULT_MARINE, ...(data.marine || {}) }
+  };
+}
 
-  const marineUrl =
-    `https://marine-api.open-meteo.com/v1/marine?latitude=${lat}&longitude=${lon}` +
-    `&current=ocean_current_velocity,ocean_current_direction,wave_height,wave_direction,wave_period` +
-    `&hourly=ocean_current_velocity,ocean_current_direction,wave_height,wave_direction,wave_period` +
-    `&timezone=auto&forecast_days=1&model=best_match`;
+function weatherCacheKey(lat, lon) {
+  return `${Number(lat).toFixed(3)},${Number(lon).toFixed(3)}`;
+}
 
-  const [weatherPayload, marinePayload] = await Promise.all([
-    fetchJson(weatherUrl),
-    fetchJson(marineUrl)
-  ]);
+function cachedWeather(lat, lon, maxAgeMs = WEATHER_CACHE_TTL_MS) {
+  const entry = WEATHER_CACHE.get(weatherCacheKey(lat, lon));
 
-  const wind = nearestHourlyCurrent(weatherPayload);
-  const marineRaw = nearestHourlyCurrent(marinePayload);
-  const marine = normalizeMarineCurrent(
-    marineRaw,
-    marinePayload.current_units || marinePayload.hourly_units || {}
-  );
+  if (!entry || Date.now() - entry.t > maxAgeMs) {
+    return null;
+  }
+
+  return {
+    ...cloneWeatherPayload(entry.data),
+    cached: true,
+    t: entry.t
+  };
+}
+
+function rememberWeather(lat, lon, data) {
+  WEATHER_CACHE.set(weatherCacheKey(lat, lon), {
+    t: Date.now(),
+    data: cloneWeatherPayload(data)
+  });
+
+  if (WEATHER_CACHE.size > 500) {
+    const oldest = [...WEATHER_CACHE.entries()]
+      .sort((a, b) => a[1].t - b[1].t)
+      .slice(0, 100);
+
+    for (const [key] of oldest) {
+      WEATHER_CACHE.delete(key);
+    }
+  }
+}
+
+function weatherFallback(lat, lon, reason = 'Open-Meteo er midlertidig utilgjengelig') {
+  const cached = cachedWeather(lat, lon, WEATHER_STALE_TTL_MS);
+
+  if (cached) {
+    return {
+      ...cached,
+      ok: true,
+      source: 'route-api-open-meteo-cache',
+      stale: true,
+      warning: reason
+    };
+  }
 
   return {
     ok: true,
-    wind,
-    marine,
-    source: 'route-api-open-meteo',
+    lat,
+    lon,
+    wind: { ...DEFAULT_WIND },
+    marine: { ...DEFAULT_MARINE },
+    source: 'route-api-safe-fallback',
+    stale: true,
+    warning: reason,
     t: Date.now()
   };
+}
+
+function asPointPayloads(payload, count) {
+  if (Array.isArray(payload)) {
+    return payload;
+  }
+
+  return Array.from({ length: count }, () => payload || {});
+}
+
+function openMeteoWeatherUrl(lats, lons) {
+  return (
+    `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}` +
+    `&current=wind_speed_10m,wind_direction_10m,wind_gusts_10m` +
+    `&hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m` +
+    `&wind_speed_unit=ms&timezone=auto&forecast_days=1&model=best_match`
+  );
+}
+
+function openMeteoMarineUrl(lats, lons) {
+  return (
+    `https://marine-api.open-meteo.com/v1/marine?latitude=${lats}&longitude=${lons}` +
+    `&current=ocean_current_velocity,ocean_current_direction,wave_height,wave_direction,wave_period` +
+    `&hourly=ocean_current_velocity,ocean_current_direction,wave_height,wave_direction,wave_period` +
+    `&timezone=auto&forecast_days=1&model=best_match`
+  );
+}
+
+function rejectedReason(result) {
+  if (result.status !== 'rejected') {
+    return '';
+  }
+
+  return result.reason?.message || 'Ukjent API-feil';
+}
+
+async function getWeatherGrid(points) {
+  const fresh = points.map(point => cachedWeather(point.lat, point.lon));
+
+  if (fresh.every(Boolean)) {
+    return fresh.map((row, index) => ({
+      lat: points[index].lat,
+      lon: points[index].lon,
+      ...row,
+      source: 'route-api-open-meteo-cache'
+    }));
+  }
+
+  if (Date.now() < openMeteoBackoffUntil) {
+    return points.map(point =>
+      weatherFallback(point.lat, point.lon, 'Open-Meteo rate-limit: bruker cache/fallback en kort stund')
+    );
+  }
+
+  const lats = points.map(point => Number(point.lat).toFixed(5)).join(',');
+  const lons = points.map(point => Number(point.lon).toFixed(5)).join(',');
+
+  const [weatherResult, marineResult] = await Promise.allSettled([
+    fetchJson(openMeteoWeatherUrl(lats, lons)),
+    fetchJson(openMeteoMarineUrl(lats, lons))
+  ]);
+
+  const weatherOk = weatherResult.status === 'fulfilled';
+  const marineOk = marineResult.status === 'fulfilled';
+  const reason = [rejectedReason(weatherResult), rejectedReason(marineResult)].filter(Boolean).join(' / ');
+
+  if (!weatherOk && !marineOk) {
+    return points.map(point => weatherFallback(point.lat, point.lon, reason || 'Open-Meteo svarte ikke'));
+  }
+
+  const weatherRows = asPointPayloads(weatherOk ? weatherResult.value : null, points.length);
+  const marineRows = asPointPayloads(marineOk ? marineResult.value : null, points.length);
+
+  return points.map((point, index) => {
+    const cached = fresh[index];
+    const wind = weatherOk
+      ? nearestHourlyCurrent(weatherRows[index] || {})
+      : cached?.wind || DEFAULT_WIND;
+
+    const marine = marineOk
+      ? normalizeMarineCurrent(
+        nearestHourlyCurrent(marineRows[index] || {}),
+        marineRows[index]?.current_units || marineRows[index]?.hourly_units || {}
+      )
+      : cached?.marine || DEFAULT_MARINE;
+
+    const row = {
+      ok: true,
+      lat: point.lat,
+      lon: point.lon,
+      wind: { ...DEFAULT_WIND, ...wind },
+      marine: { ...DEFAULT_MARINE, ...marine },
+      source: weatherOk && marineOk ? 'route-api-open-meteo-bulk' : 'route-api-open-meteo-partial',
+      partial: !(weatherOk && marineOk),
+      warning: reason || undefined,
+      t: Date.now()
+    };
+
+    rememberWeather(point.lat, point.lon, row);
+    return row;
+  });
+}
+
+async function getWeather(lat, lon) {
+  const [row] = await getWeatherGrid([{ lat, lon }]);
+  return row;
 }
 
 async function serveStatic(req, res, pathname) {
@@ -723,6 +904,8 @@ export function createRegattaServer() {
         sendJson(res, 200, {
           ok: true,
           service: 'regatta-route-api',
+          version: '30.0.0',
+          appVersion: '2026-07-05-v30-render-weather-cache',
           routeEngine: 'hanko-coastline-a-star',
           t: Date.now()
         });
@@ -782,17 +965,11 @@ export function createRegattaServer() {
           return;
         }
 
-        const points = await Promise.all(
-          lats.map(async (lat, index) => {
-            const lon = lons[index];
-            const data = await getWeather(lat, lon);
-
-            return {
-              lat,
-              lon,
-              ...data
-            };
-          })
+        const points = await getWeatherGrid(
+          lats.map((lat, index) => ({
+            lat,
+            lon: lons[index]
+          }))
         );
 
         sendJson(res, 200, {
@@ -819,6 +996,6 @@ const isMain = import.meta.url === pathToFileURL(process.argv[1] || '').href;
 
 if (isMain) {
   createRegattaServer().listen(PORT, () => {
-    console.log(`Regatta app live on port ${PORT}`);
+    console.log(`Regatta app v30 live on port ${PORT}`);
   });
 }

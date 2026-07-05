@@ -1,10 +1,10 @@
-const CACHE = 'regatta-pwa-2026-06-24-v28-restored-stable-tactics';
+const CACHE = 'regatta-pwa-2026-07-05-v30-render-weather-cache';
 const ASSETS = [
   './',
   './index.html',
-  './app.js?v=2026-06-24-v28-restored-stable-tactics',
-  './style.css?v=2026-06-24-v28-restored-stable-tactics',
-  './manifest.webmanifest?v=2026-06-24-v28-restored-stable-tactics',
+  './app.js?v=2026-07-05-v30-render-weather-cache',
+  './style.css?v=2026-07-05-v30-render-weather-cache',
+  './manifest.webmanifest?v=2026-07-05-v30-render-weather-cache',
   './icon-192.png',
   './icon-512.png'
 ];
