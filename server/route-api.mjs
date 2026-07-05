@@ -904,8 +904,8 @@ export function createRegattaServer() {
         sendJson(res, 200, {
           ok: true,
           service: 'regatta-route-api',
-          version: '30.0.0',
-          appVersion: '2026-07-05-v30-render-weather-cache',
+          version: '31.0.0',
+          appVersion: '2026-07-05-v31-polar-sailing-router',
           routeEngine: 'hanko-coastline-a-star',
           t: Date.now()
         });
@@ -996,6 +996,6 @@ const isMain = import.meta.url === pathToFileURL(process.argv[1] || '').href;
 
 if (isMain) {
   createRegattaServer().listen(PORT, () => {
-    console.log(`Regatta app v30 live on port ${PORT}`);
+    console.log(`Regatta app v31 live on port ${PORT}`);
   });
 }

@@ -101,6 +101,33 @@ const rec = recommendedCourseTo(upwindTarget);
 assert.ok(Math.abs(diff(rec.course, 177)) >= 35, 'polar-based recommendation should avoid sailing straight into the wind');
 assert.ok(rec.polar && rec.polar.label, 'recommended course should include polar metadata');
 
+tacticalRouteLock = { key: '', route: null, turns: [], mode: 'direct', nextIdx: 1, createdAt: 0, pending: false };
+recommendedNav = { key: '', route: null, pending: false, error: null, t: 0 };
+routeWeatherField = { key: '', points: [], sig: '', t: 0 };
+pos = { lat: 59.180, lon: 10.760, sog: ms(5.5), cog: 177 };
+weather = { wind: { wind_direction_10m: 177, wind_speed_10m: 4.7 }, marine: { ocean_current_velocity: 0, ocean_current_direction: 90, wave_height: 0.4 } };
+const noGoMark = dest(pos.lat, pos.lon, 177, 1000);
+marks = [
+  { name: 'Start', lat: pos.lat, lon: pos.lon, type: 'start' },
+  { name: 'Oppvind', lat: noGoMark.lat, lon: noGoMark.lon, type: 'runding' }
+];
+active = 1;
+const tackRoute = recommendedRouteTo(marks[1]);
+assert.ok(tackRoute.length >= 3, 'active route should add a tack point when the mark is inside the ORC no-go cone');
+assert.equal(lastTacticalPlan.mode, 'kryss', 'upwind no-go route should be marked as kryss');
+assert.ok((lastTacticalPlan.turns || []).some(t => t.label === 'SLÅ'), 'upwind no-go route should expose a SLÅ turn');
+const firstTackBrg = bearing(tackRoute[0][0], tackRoute[0][1], tackRoute[1][0], tackRoute[1][1]);
+const beatLimit = polarNoGoAngles(currentPolar(), kt(weather.wind.wind_speed_10m)).beat;
+assert.ok(Math.abs(diff(firstTackBrg, weather.wind.wind_direction_10m)) >= beatLimit - 1, 'first routed board should stay outside no-go angle');
+assert.ok(Number.isFinite(lastTacticalPlan.etaSeconds) && lastTacticalPlan.etaSeconds > 0, 'tactical route should include an ETA from the polar router');
+marks = [
+  { name: 'Start', lat: 59.2015, lon: 10.7663, type: 'start' },
+  { name: 'Bøye 2', lat: 59.2165, lon: 10.7705, type: 'runding' },
+  { name: 'Bunn', lat: 59.193, lon: 10.792, type: 'runding' },
+  { name: 'Mål', lat: 59.2017, lon: 10.767, type: 'mål' }
+];
+
+
 assert.equal(typeof vectorValues, 'function', 'vector indicator values should be formatted per local sample');
 const v1 = vectorValues({wind:{wind_speed_10m:4.74,wind_direction_10m:176.6},marine:{ocean_current_velocity:0.53,ocean_current_direction:86.2,wave_height:0.42,wave_direction:190}});
 const v2 = vectorValues({wind:{wind_speed_10m:5.21,wind_direction_10m:184.4},marine:{ocean_current_velocity:0.71,ocean_current_direction:93.8,wave_height:0.68,wave_direction:205}});

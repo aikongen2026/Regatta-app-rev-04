@@ -1,10 +1,10 @@
-const CACHE = 'regatta-pwa-2026-07-05-v30-render-weather-cache';
+const CACHE = 'regatta-pwa-2026-07-05-v31-polar-sailing-router';
 const ASSETS = [
   './',
   './index.html',
-  './app.js?v=2026-07-05-v30-render-weather-cache',
-  './style.css?v=2026-07-05-v30-render-weather-cache',
-  './manifest.webmanifest?v=2026-07-05-v30-render-weather-cache',
+  './app.js?v=2026-07-05-v31-polar-sailing-router',
+  './style.css?v=2026-07-05-v31-polar-sailing-router',
+  './manifest.webmanifest?v=2026-07-05-v31-polar-sailing-router',
   './icon-192.png',
   './icon-512.png'
 ];

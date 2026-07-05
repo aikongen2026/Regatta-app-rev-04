@@ -18,7 +18,7 @@ let showFullTacticalCourse = localStorage.regattaShowFullTacticalCourse === '1';
 let tacticalRouteLock = { key: '', route: null, turns: [], mode: 'direct', nextIdx: 1, createdAt: 0, pending: false };
 let boatNav = { active: null, route: [], idx: 1, pending: false, source: 'client' };
 let recommendedNav = { key: '', route: null, pending: false, error: null, t: 0 };
-const APP_VERSION = '2026-07-05-v30-render-weather-cache';
+const APP_VERSION = '2026-07-05-v31-polar-sailing-router';
 const SAME_ORIGIN_ROUTE_API = ['localhost','127.0.0.1'].includes(location.hostname) || !/github\.io$/i.test(location.hostname)
   ? location.origin
   : '';
@@ -30,7 +30,7 @@ const ROUTE_API_URL = (routeApiParam === 'off' ? '' : (routeApiParam || localSto
 const ORC_POLAR_SOURCE = {
   boat: 'Late NOR 6263 / Nessy 94',
   year: 2026,
-  verified: '2026-06-28',
+  verified: '2026-06-30',
   certificates: {
     orc: 'https://data.orc.org/public/WPub.dll/CC/251240',
     doublehanded: 'https://data.orc.org/public/WPub.dll/CC/251263',
@@ -1275,7 +1275,7 @@ function safeProjection(start,course,maxMeters=850){
 
 function routeKeyForRecommendation(target, rec){
   const w=weather?.wind||{}, m=weather?.marine||{};
-  // v28: keep the plan stable, but not stale.  Earlier stable versions did not
+  // v31: keep the plan stable, but not stale.  Earlier stable versions did not
   // include boat position at all; after the boat moved a few hundred meters the
   // old SLÅ/GYB geometry could still be reused.  Use a coarse position bucket
   // instead of exact GPS so the plan updates as the boat advances without
@@ -1283,7 +1283,7 @@ function routeKeyForRecommendation(target, rec){
   const q=(v,step=1)=>Number.isFinite(v)?Math.round(v/step)*step:0;
   const qcoord=(v,step)=>Number.isFinite(v)?(Math.round(v/step)*step).toFixed(4):'0';
   return [
-    'stable-v28-active-leg',
+    'polar-v31-active-leg',
     active, marks.length,
     qcoord(pos?.lat,0.0010), qcoord(pos?.lon,0.0015),
     target.lat.toFixed(5), target.lon.toFixed(5),
@@ -1437,96 +1437,224 @@ function routeSegmentIsSafe(points){
   return true;
 }
 
-function expandLegWithTactics(A,B,rec,options={}){
+
+function polarNoGoAngles(polar=currentPolar(), twsKt=kt(weather?.wind?.wind_speed_10m??4.7)){
+  return {
+    beat: clamp(rowAtTws(polar.beatAngles,twsKt,polar),32,55),
+    gybe: clamp(rowAtTws(polar.gybeAngles,twsKt,polar),135,179.5)
+  };
+}
+
+function polarRoutingBoatSpeed(twsKt,twaDeg,mode=currentPolarMode(),polar=currentPolar()){
+  const twa=clamp(Math.abs(twaDeg),0,180);
+  const limits=polarNoGoAngles(polar,twsKt);
+  // Under the ORC beat angle the boat cannot make useful progress.  Treat it
+  // as no-go for routing so the app cannot draw a straight line into the wind.
+  if(twa < limits.beat-0.15)return 0;
+  // The ORC certificate gives run VMG/gybe angles rather than reliable dead-run
+  // speeds.  For ETA routing, force a gybe solution when the mark is deeper
+  // than the certificate's fastest downwind angle.
+  if(twa > limits.gybe+0.15)return 0;
+  return Math.max(0,polarBoatSpeed(twsKt,twa,mode));
+}
+
+function courseGroundSpeedMs(boatSpeedKt,courseDeg,marine={}){
+  let v=ms(boatSpeedKt||0);
+  if(Number.isFinite(marine.ocean_current_velocity) && Number.isFinite(marine.ocean_current_direction)){
+    // Open-Meteo marine current direction is used as "set/to" in the app.
+    v += marine.ocean_current_velocity*Math.cos(rad(diff(marine.ocean_current_direction,courseDeg)));
+  }
+  return Math.max(0.12,v);
+}
+
+function estimateSailingSegmentSeconds(A,B,legSample,polar=currentPolar(),mode=currentPolarMode()){
+  const windFrom=legSample?.wind?.wind_direction_10m;
+  const twsKt=kt(legSample?.wind?.wind_speed_10m??weather?.wind?.wind_speed_10m??4.7);
+  const brg=bearing(A[0],A[1],B[0],B[1]);
+  const d=distance(A[0],A[1],B[0],B[1]);
+  if(!Number.isFinite(windFrom)){
+    const fallbackMs=Number.isFinite(pos?.sog) ? Math.max(pos.sog,0.4) : ms((+$('simSpeed').value)||5.5);
+    return d/fallbackMs;
+  }
+  const twa=Math.abs(diff(brg,windFrom));
+  const boatKt=polarRoutingBoatSpeed(twsKt,twa,mode,polar) || Math.max(0.1,polarBoatSpeed(twsKt,twa,mode)*0.72);
+  return d/courseGroundSpeedMs(boatKt,brg,legSample?.marine||{});
+}
+
+function estimateSailingRouteSeconds(points,legSample,polar=currentPolar(),mode=currentPolarMode()){
+  if(!Array.isArray(points)||points.length<2)return 0;
+  let total=0;
+  for(let i=1;i<points.length;i++){
+    total+=estimateSailingSegmentSeconds(points[i-1],points[i],legSample,polar,mode);
+  }
+  return total;
+}
+
+function buildTwoBoardPlan(A,B,legBrg,legMeters,courseA,courseB,label,mode,twsKt,legSample,polar,polarMode,bias){
+  const solved=solveTwoCourseDistances(legBrg,legMeters,courseA,courseB);
+  if(!solved)return null;
+  const twaA=Math.abs(diff(courseA,legSample.wind.wind_direction_10m));
+  const twaB=Math.abs(diff(courseB,legSample.wind.wind_direction_10m));
+  const boatA=polarRoutingBoatSpeed(twsKt,twaA,polarMode,polar);
+  const boatB=polarRoutingBoatSpeed(twsKt,twaB,polarMode,polar);
+  if(boatA<=0 || boatB<=0)return null;
+  if(solved.a<55 || solved.b<55)return null;
+
+  const vA=courseGroundSpeedMs(boatA,courseA,legSample?.marine||{});
+  const vB=courseGroundSpeedMs(boatB,courseB,legSample?.marine||{});
+  const rawTime=solved.a/vA + solved.b/vB;
+  if(!Number.isFinite(rawTime)||rawTime<=0)return null;
+
+  const variants=[
+    {first:courseA,second:courseB,firstMeters:solved.a,secondMeters:solved.b,firstSpeed:boatA,secondSpeed:boatB},
+    {first:courseB,second:courseA,firstMeters:solved.b,secondMeters:solved.a,firstSpeed:boatB,secondSpeed:boatA}
+  ].map(v=>{
+    const p=dest(A[0],A[1],v.first,v.firstMeters);
+    const points=[A,[p.lat,p.lon],B];
+    const safe=routeSegmentIsSafe(points);
+    const biasPenalty=Number.isFinite(bias) ? Math.abs(diff(v.first,bias))*0.03 : 0;
+    return {
+      ...v,
+      points,
+      turns: safe ? [{lat:p.lat,lon:p.lon,label,course:Math.round(v.second),mode}] : [],
+      safe,
+      timeSeconds: rawTime + 8 + biasPenalty,
+      rawTimeSeconds: rawTime,
+      routeMeters: v.firstMeters+v.secondMeters
+    };
+  }).filter(v=>v.safe);
+
+  if(!variants.length)return null;
+  variants.sort((a,b)=>a.timeSeconds-b.timeSeconds);
+  const best=variants[0];
+  const maxFactor=mode==='kryss'?2.25:1.80;
+  if(best.routeMeters>legMeters*maxFactor)return null;
+  return {
+    points: best.points,
+    turns: best.turns,
+    mode,
+    timeSeconds: best.timeSeconds,
+    rawTimeSeconds: best.rawTimeSeconds,
+    routeMeters: best.routeMeters,
+    firstCourse: best.first,
+    secondCourse: best.second,
+    twaA,
+    twaB,
+    twsKt,
+    polar
+  };
+}
+
+function findFastestSailingPlan(A,B,rec,options={}){
   const legMeters=distance(A[0],A[1],B[0],B[1]);
-  if(legMeters<180 || !weather?.wind)return {points:[A,B],turns:[],mode:'direct'};
+  if(legMeters<140 || !weather?.wind)return {points:[A,B],turns:[],mode:'direct',timeSeconds:null};
   const legSample=legWeatherSample(A,B);
   const windFrom=legSample?.wind?.wind_direction_10m;
-  if(!Number.isFinite(windFrom))return {points:[A,B],turns:[],mode:'direct'};
+  if(!Number.isFinite(windFrom))return {points:[A,B],turns:[],mode:'direct',timeSeconds:null};
 
   const twsKt=kt(legSample?.wind?.wind_speed_10m??weather.wind.wind_speed_10m??4.7);
   const polar=rec?.polar || currentPolar();
-  const beat=clamp(rowAtTws(polar.beatAngles,twsKt,polar), 32, 55);
-  const gybe=clamp(rowAtTws(polar.gybeAngles,twsKt,polar), 135, 178);
+  const polarMode=currentPolarMode();
+  const limits=polarNoGoAngles(polar,twsKt);
   const legBrg=bearing(A[0],A[1],B[0],B[1]);
   const twa=Math.abs(diff(legBrg,windFrom));
 
-  let mode='direct', courseA=null, courseB=null, label='SLÅ';
-  // v28: conservative laylines.  Do NOT create SLÅ/GYB just because polar VMG
-  // is theoretically a little better.  Only show tactical turns when the
-  // direct course is effectively not sailable/very poor: close to no-go upwind
-  // or very deep downwind on a long leg.
-  if(twa < beat + 4){
-    mode='kryss';
-    courseA=norm(windFrom - beat);
-    courseB=norm(windFrom + beat);
-    label='SLÅ';
-  } else if(legMeters>450 && twa > gybe + 4){
-    mode='lens';
-    courseA=norm(windFrom + gybe);
-    courseB=norm(windFrom - gybe);
-    label='GYB';
-  } else {
-    return {points:[A,B],turns:[],mode:'direct'};
+  let directSpeed=polarRoutingBoatSpeed(twsKt,twa,polarMode,polar);
+  const directForcedInvalid=directSpeed<=0;
+  let directPlan=null;
+  if(directSpeed>0 && routeSegmentIsSafe([A,B])){
+    const v=courseGroundSpeedMs(directSpeed,legBrg,legSample?.marine||{});
+    directPlan={
+      points:[A,B],
+      turns:[],
+      mode:'direct',
+      timeSeconds:legMeters/v,
+      routeMeters:legMeters,
+      firstCourse:legBrg,
+      twa,
+      twsKt,
+      polar
+    };
   }
 
-  const legCurrent=legSample?.marine||{};
-  if(Number.isFinite(legCurrent.ocean_current_velocity) && Number.isFinite(legCurrent.ocean_current_direction)){
-    const driftA=legCurrent.ocean_current_velocity*Math.sin(rad(diff(legCurrent.ocean_current_direction,courseA)));
-    const driftB=legCurrent.ocean_current_velocity*Math.sin(rad(diff(legCurrent.ocean_current_direction,courseB)));
-    courseA=norm(courseA+clamp(deg(Math.atan2(driftA,3.4)),-7,7));
-    courseB=norm(courseB+clamp(deg(Math.atan2(driftB,3.4)),-7,7));
-  }
+  const candidates=[];
+  if(directPlan)candidates.push(directPlan);
 
-  const solved=solveTwoCourseDistances(legBrg,legMeters,courseA,courseB);
-  if(!solved)return {points:[A,B],turns:[],mode:'direct'};
-
-  // Reject silly geometry.  A useful two-board solution should stay within a
-  // normal layline shape and not be much longer than the direct leg.
-  const totalBoard=solved.a+solved.b;
-  const maxFactor=mode==='kryss'?2.1:1.65;
-  if(totalBoard > legMeters*maxFactor)return {points:[A,B],turns:[],mode:'direct'};
-
-  let first=courseA, second=courseB, firstMeters=solved.a, secondMeters=solved.b;
-  // Prefer the board closest to current live/demo course, but never let this
-  // create a backwards-looking first move.
   const bias=Number.isFinite(pos?.cog) ? pos.cog : (rec?.course ?? legBrg);
-  if(Math.abs(diff(courseB,bias)) < Math.abs(diff(courseA,bias))){
-    first=courseB; second=courseA; firstMeters=solved.b; secondMeters=solved.a;
+
+  // Upwind VMG search: test a band around the ORC beat angle and choose the
+  // minimum-ETA combination.  This makes the red route tack whenever the mark
+  // is in the no-go cone, instead of aiming directly at it.
+  if(twa < limits.beat + 16 || directForcedInvalid){
+    const maxBeat=Math.min(72,limits.beat+24);
+    for(let angle=limits.beat; angle<=maxBeat+0.01; angle+=2){
+      const p=buildTwoBoardPlan(
+        A,B,legBrg,legMeters,
+        norm(windFrom-angle),norm(windFrom+angle),
+        'SLÅ','kryss',twsKt,legSample,polar,polarMode,bias
+      );
+      if(p)candidates.push(p);
+    }
   }
 
-  const boards=Math.max(1,Math.min(3,Math.ceil(Math.max(firstMeters,secondMeters)/850)));
-  const stepA=firstMeters/boards, stepB=secondMeters/boards;
-  const points=[A], turns=[];
-  let cur={lat:A[0],lon:A[1]};
-  for(let i=0;i<boards;i++){
-    cur=dest(cur.lat,cur.lon,first,stepA);
-    points.push([cur.lat,cur.lon]);
-    if(distance(cur.lat,cur.lon,B[0],B[1])>110)turns.push({lat:cur.lat,lon:cur.lon,label,course:Math.round(second),mode});
-    cur=dest(cur.lat,cur.lon,second,stepB);
-    points.push([cur.lat,cur.lon]);
-    if(i<boards-1 && distance(cur.lat,cur.lon,B[0],B[1])>110)turns.push({lat:cur.lat,lon:cur.lon,label,course:Math.round(first),mode});
+  // Downwind VMG search: for marks deeper than the ORC gybe angle, route with
+  // gybes around the fastest run angle from the certificate.
+  if(twa > limits.gybe - 16 || directForcedInvalid){
+    const minGybe=Math.max(118,limits.gybe-26);
+    for(let angle=minGybe; angle<=limits.gybe+0.01; angle+=2){
+      const p=buildTwoBoardPlan(
+        A,B,legBrg,legMeters,
+        norm(windFrom-angle),norm(windFrom+angle),
+        'GYB','lens',twsKt,legSample,polar,polarMode,bias
+      );
+      if(p)candidates.push(p);
+    }
   }
-  points[points.length-1]=B;
 
-  let routeMeters=0;
-  for(let i=1;i<points.length;i++)routeMeters+=distance(points[i-1][0],points[i-1][1],points[i][0],points[i][1]);
-  if(routeMeters > legMeters*maxFactor)return {points:[A,B],turns:[],mode:'direct'};
-  if(!routeSegmentIsSafe(points))return {points:[A,B],turns:[],mode:'direct'};
-  return {points,turns,mode,firstCourse:first,secondCourse:second};
+  if(!candidates.length){
+    const t=estimateSailingRouteSeconds([A,B],legSample,polar,polarMode);
+    return {points:[A,B],turns:[],mode:'direct',timeSeconds:t,routeMeters:legMeters,twa,twsKt,polar};
+  }
+
+  candidates.sort((a,b)=>a.timeSeconds-b.timeSeconds);
+  let best=candidates[0];
+
+  // Keep a clean direct line if it is practically as quick and the mark is not
+  // inside the no-go/deep-run cone. Otherwise follow the computed fastest VMG
+  // route with an explicit SLÅ/GYB waypoint.
+  if(directPlan && best!==directPlan && !directForcedInvalid){
+    const saving=directPlan.timeSeconds-best.timeSeconds;
+    const threshold=Math.max(9,directPlan.timeSeconds*0.035);
+    if(saving<threshold)best=directPlan;
+  }
+
+  if(best.mode!=='direct' && (!best.turns||!best.turns.length)){
+    return directPlan || {points:[A,B],turns:[],mode:'direct',timeSeconds:null};
+  }
+  return best;
+}
+
+function expandLegWithTactics(A,B,rec,options={}){
+  return findFastestSailingPlan(A,B,rec,options);
 }
 
 function makeTacticalRoute(baseRoute, rec){
-  if(!Array.isArray(baseRoute)||baseRoute.length<2)return {route:baseRoute||[],turns:[],mode:'direct'};
+  if(!Array.isArray(baseRoute)||baseRoute.length<2)return {route:baseRoute||[],turns:[],mode:'direct',timeSeconds:null,routeMeters:0};
   const route=[baseRoute[0]], turns=[];
-  let mode='direct';
+  let mode='direct', timeSeconds=0, routeMeters=0, usedPolar=false;
   for(let i=1;i<baseRoute.length;i++){
     const part=expandLegWithTactics(baseRoute[i-1],baseRoute[i],rec);
-    if(part.mode!=='direct')mode=part.mode;
+    if(part.mode && part.mode!=='direct')mode=part.mode;
+    if(Number.isFinite(part.timeSeconds))timeSeconds+=part.timeSeconds;
+    if(Number.isFinite(part.routeMeters))routeMeters+=part.routeMeters;
     for(let j=1;j<part.points.length;j++)route.push(part.points[j]);
-    turns.push(...part.turns);
+    turns.push(...(part.turns||[]));
+    if(part.mode && part.mode!=='direct')usedPolar=true;
   }
-  return {route,turns:annotateTurnIndexes(route,turns),mode};
+  if(!routeMeters){
+    for(let i=1;i<route.length;i++)routeMeters+=distance(route[i-1][0],route[i-1][1],route[i][0],route[i][1]);
+  }
+  return {route,turns:annotateTurnIndexes(route,turns),mode,timeSeconds,routeMeters,usedPolar};
 }
 
 
@@ -1545,13 +1673,15 @@ function recommendedRouteTo(target){
   const rec=recommendedCourseTo(target);
   const base=activeLegBaseRoute(from,target);
   requestRouteWeatherField(base.route);
-  // Only apply SLÅ/GYB to a clear active leg from boat to the actual mark.  If
-  // a safe sea-route is needed around land/shallows, draw that route directly
-  // and do not sprinkle tactical points on small sub-segments.
-  const fallbackPlan=base.directClear
-    ? makeTacticalRoute(base.route,rec)
-    : {route:base.route,turns:[],mode:'safe'};
-  const key=routeKeyForRecommendation(target,rec)+'|'+(base.directClear?'clear':'safe');
+
+  // V31: always run the ORC polar sailing router over the active sea route.
+  // If land/shallows require a water route, each safe sub-leg is still checked
+  // for no-go upwind and deep-downwind gybing instead of being drawn as a
+  // passive straight segment.
+  const fallbackPlan=makeTacticalRoute(base.route,rec);
+  fallbackPlan.safeRoute=!base.directClear;
+  if(!base.directClear && fallbackPlan.mode==='direct')fallbackPlan.mode='safe';
+  const key=routeKeyForRecommendation(target,rec)+'|'+(base.directClear?'clear':'safe')+'|v31polar';
 
   function useLockedPlan(plan){
     const idx=advanceLockedTacticalProgress(plan.route);
@@ -1561,7 +1691,11 @@ function recommendedRouteTo(target){
       turns:visibleTurns,
       mode:plan.mode||'direct',
       next:visibleRoute?.[1]||null,
-      locked:true
+      locked:true,
+      etaSeconds:plan.timeSeconds,
+      routeMeters:plan.routeMeters,
+      safeRoute:!!plan.safeRoute,
+      usedPolar:!!plan.usedPolar
     };
     return visibleRoute;
   }
@@ -1570,16 +1704,28 @@ function recommendedRouteTo(target){
     return useLockedPlan(tacticalRouteLock);
   }
 
-  // v28 intentionally locks the deterministic local active-leg plan immediately
-  // and does not let async server routing replace the tactical geometry.  This
-  // removes the misleading jumps and "old" SLÅ/GYB points that appeared in
-  // later experimental versions.
-  recommendedNav={key,route:fallbackPlan.route,turns:fallbackPlan.turns||[],mode:fallbackPlan.mode||'direct',pending:false,error:null,t:Date.now()};
+  recommendedNav={
+    key,
+    route:fallbackPlan.route,
+    turns:fallbackPlan.turns||[],
+    mode:fallbackPlan.mode||'direct',
+    timeSeconds:fallbackPlan.timeSeconds,
+    routeMeters:fallbackPlan.routeMeters,
+    safeRoute:!!fallbackPlan.safeRoute,
+    usedPolar:!!fallbackPlan.usedPolar,
+    pending:false,
+    error:null,
+    t:Date.now()
+  };
   tacticalRouteLock={
     key,
     route:fallbackPlan.route,
     turns:fallbackPlan.turns||[],
     mode:fallbackPlan.mode||'direct',
+    timeSeconds:fallbackPlan.timeSeconds,
+    routeMeters:fallbackPlan.routeMeters,
+    safeRoute:!!fallbackPlan.safeRoute,
+    usedPolar:!!fallbackPlan.usedPolar,
     nextIdx:1,
     createdAt:Date.now(),
     pending:false
@@ -1672,7 +1818,8 @@ function renderRecommended(){
     const nextAction=mode==='kryss' ? 'til SLÅ' : mode==='lens' ? 'til GYB' : 'mot merke';
     const mid=dest(a[0],a[1],firstCourse,Math.min(firstDist*0.48,450));
     const km=firstDist>=1000 ? `${(firstDist/1000).toFixed(1)} km` : `${Math.round(firstDist)} m`;
-    const html=`<div class="startLegLabel"><b>SEIL ${firstCourse}°</b><span>${km} ${nextAction}</span></div>`;
+    const etaTxt=Number.isFinite(lastTacticalPlan.etaSeconds)?` · ETA ${formatDuration(lastTacticalPlan.etaSeconds)}`:'';
+    const html=`<div class="startLegLabel"><b>SEIL ${firstCourse}°</b><span>${km} ${nextAction}${etaTxt}</span></div>`;
     const marker=L.marker([mid.lat,mid.lon],{icon:L.divIcon({html,iconSize:[92,34],iconAnchor:[46,17],className:'tackIcon'})}).addTo(map);
     tackOverlays.push(marker);
   }
@@ -1732,19 +1879,21 @@ function update(){
   const nextBrg=nextTactical ? bearing(pos.lat,pos.lon,nextTactical[0],nextTactical[1]) : rec.course;
   const nextDst=nextTactical ? distance(pos.lat,pos.lon,nextTactical[0],nextTactical[1]) : 0;
   const nextTurn=(lastTacticalPlan.turns||[]).find(turn => distance(pos.lat,pos.lon,turn.lat,turn.lon)>30);
+  const etaNote=Number.isFinite(lastTacticalPlan.etaSeconds) ? ` ETA ${formatDuration(lastTacticalPlan.etaSeconds)}.` : '';
+  const safeNote=lastTacticalPlan.safeRoute ? ' Trygg sjørute rundt land/grunner er tatt med.' : '';
   const tacticText=lastTacticalPlan.mode==='kryss'
-    ? `Kryss aktiv: seil ${Math.round(nextBrg)}° ca. ${Math.round(nextDst)} m til neste SLÅ-punkt.`
+    ? `Kryss aktiv: seil ${Math.round(nextBrg)}° ca. ${Math.round(nextDst)} m til neste SLÅ-punkt.${etaNote}${safeNote}`
     : lastTacticalPlan.mode==='lens'
-      ? `Gybe/lens aktiv: seil ${Math.round(nextBrg)}° ca. ${Math.round(nextDst)} m til neste GYB-punkt.`
+      ? `Gybe/lens aktiv: seil ${Math.round(nextBrg)}° ca. ${Math.round(nextDst)} m til neste GYB-punkt.${etaNote}${safeNote}`
       : lastTacticalPlan.mode==='safe'
-        ? `Følg trygg sjørute mot ${t.name}. Ingen SLÅ/GYB legges inn før fri aktiv legg.`
-        : `Direkte anbefalt kurs ${Math.round(rec.course)}°. Ingen SLÅ/GYB anbefalt nå.`;
+        ? `Følg trygg sjørute mot ${t.name}.${etaNote} Ingen SLÅ/GYB trengs på denne delen.`
+        : `Direkte raskeste seilbare kurs ${Math.round(rec.course)}°.${etaNote} Ingen SLÅ/GYB anbefalt nå.`;
 
   const polarNote=rec.boatSpeed!=null && rec.twa!=null
     ? `Polar ${rec.polar.label}: ${rec.boatSpeed.toFixed(1)} kn ved TWA ${Math.round(rec.twa)}° / TWS ${Math.round(rec.twsKt)} kn.`
     : `Polar ${rec.polar.label} aktiv.`;
   $('advice').textContent=`Følg rød taktisk rute mot ${t.name}. ${tacticText}`;
-  $('details').textContent=`Peiling ${Math.round(brg)}°, avstand ${Math.round(dst)} m. Live fart ${Number.isFinite(pos.sog)?kt(pos.sog).toFixed(1):'–'} kn / kurs ${Number.isFinite(pos.cog)?Math.round(pos.cog):'–'}°. ${polarNote} Vind/strøm/bølger hentes via backend; rød rute beregnes med slag/gyb når polar og vind tilsier at direkte kurs ikke er raskest.`;
+  $('details').textContent=`Peiling ${Math.round(brg)}°, avstand ${Math.round(dst)} m. Live fart ${Number.isFinite(pos.sog)?kt(pos.sog).toFixed(1):'–'} kn / kurs ${Number.isFinite(pos.cog)?Math.round(pos.cog):'–'}°. ${polarNote} Rød rute velger laveste ETA med ORC-polar, vind og strøm; no-go mot vinden gir automatisk SLÅ og dyp lens gir GYB.`;
 
   // Beregn tidsforskjell mellom anbefalt kurs og gjeldende kurs mot neste rundingspunkt.
   // Dette gir seileren en estimert besparelse (eller ekstra tid) ved å følge den røde anbefalte kursen.

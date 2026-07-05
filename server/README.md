@@ -47,3 +47,7 @@ If `routeApi` is configured, the demo boat waits for the server route and does n
 ## Current data source
 
 `server/data/coastline-hanko.json` contains OpenStreetMap coastline ways for the Hankø area, fetched via Overpass during development. `server/data/land-polygons-hanko.json` mirrors the coarse client-side Hankø land mask so the backend and PWA fallback make compatible routing decisions. This is a watermask/coastline approach; for production-grade navigation, replace or supplement it with nautical chart data (S-57/S-101/ENC) including depth/no-go zones.
+
+## V31 polar sailing router
+
+V31 uses the ORC certificate polar table for Late NOR 6263 / Nessy 94. The active red route now tests no-go upwind and deep downwind legs, estimates ETA from polar speed plus current, and inserts explicit SLÅ/GYB waypoints when the polar route is faster or direct sailing is impossible.

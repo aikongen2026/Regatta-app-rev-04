@@ -1,6 +1,6 @@
 {
   "name": "regatta-route-api",
-  "version": "30.0.0",
+  "version": "31.0.0",
   "private": true,
   "scripts": {
     "test": "npm run test:syntax && node tests/navigation.test.js && node tests/route-api.test.mjs",
