@@ -7,6 +7,7 @@ let vectorField = [], vectorFetchKey = '', vectorFetchInFlight = false, lastVect
 let routeWeatherField = { key: '', points: [], sig: '', t: 0 }, routeWeatherFetchInFlight = false;
 let pendingBoatStart = false, boatMarker = null, searchMarker = null;
 let manualBoatStart = null;
+let positionSource = 'none';
 let gpsWatchId = null;
 let routeLine = null, redRouteLine = null, overlays = [], tackOverlays = [], futureTacticalOverlays = [];
 let searchResultsData = [];
@@ -18,7 +19,7 @@ let showFullTacticalCourse = localStorage.regattaShowFullTacticalCourse === '1';
 let tacticalRouteLock = { key: '', route: null, turns: [], mode: 'direct', nextIdx: 1, createdAt: 0, pending: false };
 let boatNav = { active: null, route: [], idx: 1, pending: false, source: 'client' };
 let recommendedNav = { key: '', route: null, pending: false, error: null, t: 0 };
-const APP_VERSION = '2026-07-05-v31-polar-sailing-router';
+const APP_VERSION = '2026-07-05-v32-course-position-fix';
 const SAME_ORIGIN_ROUTE_API = ['localhost','127.0.0.1'].includes(location.hostname) || !/github\.io$/i.test(location.hostname)
   ? location.origin
   : '';
@@ -154,7 +155,16 @@ if($('mapType')){
   $('mapType').onchange = e => { setMapType(e.target.value); updateTacticalPanel(tacticalRouteLock.route); };
 }
 
-function setStatus(text){$('status').textContent=`${text} · ${APP_VERSION.replace('2026-05-02-','')}`;}
+function positionSourceLabel(){
+  if(positionSource==='gps') return 'GPS';
+  if(positionSource==='demo') return 'demo-posisjon';
+  if(positionSource==='manual') return 'manuell posisjon';
+  if(positionSource==='import') return 'importert posisjon';
+  if(positionSource==='course-start') return 'banestart';
+  if(positionSource==='saved') return 'lagret posisjon';
+  return 'ingen posisjon';
+}
+function setStatus(text){$('status').textContent=`${text} · ${positionSourceLabel()} · ${APP_VERSION.replace('2026-05-02-','')}`;}
 
 function stopGpsTracking(){
   if(gpsWatchId!=null && navigator.geolocation?.clearWatch){
@@ -739,6 +749,30 @@ function simplifyRoute(path){
   }
   return out;
 }
+function heapPush(heap,item){
+  heap.push(item);
+  let i=heap.length-1;
+  while(i>0){
+    const p=(i-1)>>1;
+    if(heap[p].f<=item.f)break;
+    heap[i]=heap[p]; i=p;
+  }
+  heap[i]=item;
+}
+function heapPop(heap){
+  if(heap.length===1)return heap.pop();
+  const top=heap[0], item=heap.pop();
+  let i=0;
+  while(true){
+    let l=i*2+1, r=l+1;
+    if(l>=heap.length)break;
+    let c=(r<heap.length && heap[r].f<heap[l].f)?r:l;
+    if(heap[c].f>=item.f)break;
+    heap[i]=heap[c]; i=c;
+  }
+  heap[i]=item;
+  return top;
+}
 function searchWaterRoute(A,B,pad,n){
   const latMin=Math.min(A[0],B[0])-pad,latMax=Math.max(A[0],B[0])+pad;
   const lonMin=Math.min(A[1],B[1])-pad*1.45,lonMax=Math.max(A[1],B[1])+pad*1.45;
@@ -751,11 +785,12 @@ function searchWaterRoute(A,B,pad,n){
   if(!siSj||!giGj)return null;
   const [si,sj]=siSj,[gi,gj]=giGj;
   const startKey=key(si,sj), goalKey=key(gi,gj);
-  const open=[{i:si,j:sj,f:0}],parent=new Map([[startKey,null]]),distG=new Map([[startKey,0]]),seen=new Set();
+  const open=[],parent=new Map([[startKey,null]]),distG=new Map([[startKey,0]]),seen=new Set();
+  heapPush(open,{i:si,j:sj,f:0});
   const dirs=[[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
-  while(open.length){
-    open.sort((x,y)=>x.f-y.f);
-    const cur=open.shift(),ck=key(cur.i,cur.j);
+  let iterations=0;
+  while(open.length && iterations++ < 2600){
+    const cur=heapPop(open),ck=key(cur.i,cur.j);
     if(seen.has(ck))continue; seen.add(ck);
     if(ck===goalKey){
       const path=[B];let k=ck;
@@ -777,7 +812,7 @@ function searchWaterRoute(A,B,pad,n){
       const ng=baseG+distance(fromPt[0],fromPt[1],to[0],to[1]);
       if(ng<(distG.get(nk)??Infinity)){
         parent.set(nk,fromKey);distG.set(nk,ng);
-        open.push({i:ni,j:nj,f:ng+distance(to[0],to[1],B[0],B[1])});
+        heapPush(open,{i:ni,j:nj,f:ng+distance(to[0],to[1],B[0],B[1])});
       }
     }
   }
@@ -792,10 +827,16 @@ function safePartialRoute(A,B){
     const remaining=distance(cur.lat,cur.lon,B[0],B[1]);
     if(remaining<80&&!crossesLand([cur.lat,cur.lon],B)){path.push(B);break;}
     let best=null;
-    for(const off of [0,15,-15,30,-30,50,-50,75,-75,105,-105,140,-140]){
-      const brg=norm(base+off),p=dest(cur.lat,cur.lon,brg,Math.min(220,Math.max(70,remaining*.22)));
+    const prevBrg=path.length>1 ? bearing(path[path.length-2][0],path[path.length-2][1],path[path.length-1][0],path[path.length-1][1]) : null;
+    for(const off of [0,15,-15,30,-30,50,-50,75,-75,105,-105,125,-125,145,-145]){
+      const brg=norm(base+off);
+      const turn=prevBrg==null ? 0 : Math.abs(diff(brg,prevBrg));
+      // Do not create U-turn/backtracking fallback routes.  A shorter partial
+      // safe route is better than a route that visibly doubles back on itself.
+      if(turn>136)continue;
+      const p=dest(cur.lat,cur.lon,brg,Math.min(220,Math.max(70,remaining*.22)));
       if(isLand(p.lat,p.lon)||crossesLand([cur.lat,cur.lon],[p.lat,p.lon]))continue;
-      const score=distance(p.lat,p.lon,B[0],B[1])+Math.abs(off)*2;
+      const score=distance(p.lat,p.lon,B[0],B[1])+Math.abs(off)*2+turn*3;
       if(!best||score<best.score)best={...p,score};
     }
     if(!best)break;
@@ -813,7 +854,7 @@ function waterRoute(a,b){
   // Prøv først lokal og ryddig rute med nok oppløsning til trange sund.
   // Hvis hindringen er større enn boksen, ekspander søket. Viktigst:
   // returner aldri [A,B] når den krysser land.
-  for(const [pad,n] of [[.026,50],[.036,56],[.055,62],[.085,70],[.12,76]]){
+  for(const [pad,n] of [[.026,46],[.045,54],[.075,62]]){
     const route=searchWaterRoute(A,B,pad,n);
     if(route)return route;
   }
@@ -830,8 +871,18 @@ function waterStep(from,course,meters){
   return !isLand(p.lat,p.lon)?{...p,cog:c0}:{...start,cog:c0};
 }
 
-function save(){localStorage.regattaV2=JSON.stringify({marks,active,line,pos,manualBoatStart});}
-function load(){try{const s=JSON.parse(localStorage.regattaV2||'{}');marks=s.marks||[];active=s.active||0;line=s.line||line;pos=s.pos||null;manualBoatStart=s.manualBoatStart||null;}catch{}}
+function save(){localStorage.regattaV2=JSON.stringify({marks,active,line,pos,manualBoatStart,positionSource});}
+function load(){
+  try{
+    const s=JSON.parse(localStorage.regattaV2||'{}');
+    marks=s.marks||[];
+    active=s.active||0;
+    line=s.line||line;
+    pos=s.pos||null;
+    manualBoatStart=s.manualBoatStart||null;
+    positionSource=s.positionSource || (pos ? 'saved' : 'none');
+  }catch{}
+}
 
 const VECTOR_POSITIONS=[[18,26],[36,22],[56,25],[74,30],[25,47],[47,46],[68,52],[17,70],[39,73],[61,76],[80,68]];
 function vectorValues(sample){
@@ -1283,7 +1334,7 @@ function routeKeyForRecommendation(target, rec){
   const q=(v,step=1)=>Number.isFinite(v)?Math.round(v/step)*step:0;
   const qcoord=(v,step)=>Number.isFinite(v)?(Math.round(v/step)*step).toFixed(4):'0';
   return [
-    'polar-v31-active-leg',
+    'polar-v32-active-leg',
     active, marks.length,
     qcoord(pos?.lat,0.0010), qcoord(pos?.lon,0.0015),
     target.lat.toFixed(5), target.lon.toFixed(5),
@@ -1681,7 +1732,7 @@ function recommendedRouteTo(target){
   const fallbackPlan=makeTacticalRoute(base.route,rec);
   fallbackPlan.safeRoute=!base.directClear;
   if(!base.directClear && fallbackPlan.mode==='direct')fallbackPlan.mode='safe';
-  const key=routeKeyForRecommendation(target,rec)+'|'+(base.directClear?'clear':'safe')+'|v31polar';
+  const key=routeKeyForRecommendation(target,rec)+'|'+(base.directClear?'clear':'safe')+'|v32polar';
 
   function useLockedPlan(plan){
     const idx=advanceLockedTacticalProgress(plan.route);
@@ -1864,20 +1915,23 @@ function update(){
   const brg=bearing(pos.lat,pos.lon,t.lat,t.lon);
   const dst=distance(pos.lat,pos.lon,t.lat,t.lon);
   const rec=recommendedCourseTo(t);
+  const tacticalRoute=recommendedRouteTo(t);
+  const nextTactical=tacticalRoute?.[1];
+  const nextBrg=nextTactical ? bearing(pos.lat,pos.lon,nextTactical[0],nextTactical[1]) : rec.course;
+  const nextDst=nextTactical ? distance(pos.lat,pos.lon,nextTactical[0],nextTactical[1]) : 0;
+
   $('leg').innerHTML=`<b>${active+1}</b> ${t.name}<br><span style="font-size:.78rem">${Math.round(dst)} m</span>`;
-  $('course').textContent=Math.round(rec.course)+'°';
-  
+  // V32: show the first leg of the red tactical route. This fixes the mismatch
+  // where the map could say SEIL 114° while the card still showed 252°.
+  $('course').textContent=Math.round(nextBrg)+'°';
+
   const w=weather.wind||{},c=weather.marine||{};
   $('wind').innerHTML=`<span style="color:#dc2626">V</span> ${(w.wind_speed_10m??4.7).toFixed(1)} m/s fra ${(w.wind_direction_10m??177).toFixed(0)}°`;
   $('sea').innerHTML=`<span style="color:#16a34a">B</span> ${(c.wave_height??0.4).toFixed(1)} m ${(c.wave_direction??0).toFixed(0)}° / <span style="color:#2563eb">S</span> ${(c.ocean_current_velocity??0).toFixed(2)} m/s ${(c.ocean_current_direction??0).toFixed(0)}°`;
   if($('liveSpeed')) $('liveSpeed').textContent = Number.isFinite(pos.sog) ? `${kt(pos.sog).toFixed(1)} kn` : '–';
   if($('liveCourse')) $('liveCourse').textContent = Number.isFinite(pos.cog) ? `${Math.round(pos.cog)}°` : '–';
 
-  const tacticalRoute=recommendedRouteTo(t);
   updateTacticalPanel(tacticalRoute);
-  const nextTactical=tacticalRoute?.[1];
-  const nextBrg=nextTactical ? bearing(pos.lat,pos.lon,nextTactical[0],nextTactical[1]) : rec.course;
-  const nextDst=nextTactical ? distance(pos.lat,pos.lon,nextTactical[0],nextTactical[1]) : 0;
   const nextTurn=(lastTacticalPlan.turns||[]).find(turn => distance(pos.lat,pos.lon,turn.lat,turn.lon)>30);
   const etaNote=Number.isFinite(lastTacticalPlan.etaSeconds) ? ` ETA ${formatDuration(lastTacticalPlan.etaSeconds)}.` : '';
   const safeNote=lastTacticalPlan.safeRoute ? ' Trygg sjørute rundt land/grunner er tatt med.' : '';
@@ -1887,7 +1941,7 @@ function update(){
       ? `Gybe/lens aktiv: seil ${Math.round(nextBrg)}° ca. ${Math.round(nextDst)} m til neste GYB-punkt.${etaNote}${safeNote}`
       : lastTacticalPlan.mode==='safe'
         ? `Følg trygg sjørute mot ${t.name}.${etaNote} Ingen SLÅ/GYB trengs på denne delen.`
-        : `Direkte raskeste seilbare kurs ${Math.round(rec.course)}°.${etaNote} Ingen SLÅ/GYB anbefalt nå.`;
+        : `Direkte raskeste seilbare kurs ${Math.round(nextBrg)}°.${etaNote} Ingen SLÅ/GYB anbefalt nå.`;
 
   const polarNote=rec.boatSpeed!=null && rec.twa!=null
     ? `Polar ${rec.polar.label}: ${rec.boatSpeed.toFixed(1)} kn ved TWA ${Math.round(rec.twa)}° / TWS ${Math.round(rec.twsKt)} kn.`
@@ -1996,6 +2050,7 @@ function setBoatStart(lat,lon,keep=false){
   stopLiveAndDemoForManualStart();
   setManualBoatStartLock(lat,lon);
   pos={lat,lon,sog:ms(+$('simSpeed').value||5.5),cog:+$('simHeading').value||210};
+  positionSource='manual';
   resetBoatNav();
   pendingBoatStart=false;
   const setBtn=$('setBoatStart');
@@ -2022,7 +2077,7 @@ function advanceBoatOnCourse(dtSec){
   pos.sog=speedMs;
 
   // Demo-båten navigerer til bøyene via egen trygg vannrute.
-  // Den røde stiplete anbefalingen er KUN visning og brukes ikke til båtnavigasjon.
+  // Rød stiplet rute er taktisk anbefaling; kurs-kortet viser nå første røde segment.
   if(marks.length){
     const radius=+$('radius').value||60;
     if(active <= 0 && distance(pos.lat,pos.lon,marks[0].lat,marks[0].lon) < radius && marks.length>1){active=1;resetBoatNav();}
@@ -2086,6 +2141,7 @@ function applyMapPointChoice(latlng,choice,name=''){
     stopLiveAndDemoForManualStart();
     setManualBoatStartLock(latlng.lat,latlng.lng);
     pos={lat:latlng.lat,lon:latlng.lng,sog:ms(+$('simSpeed').value||5.5),cog:+$('simHeading').value||210};
+    positionSource='manual';
     resetBoatNav();
     fetchData(pos.lat,pos.lon).catch(()=>{});
   } else {
@@ -2226,6 +2282,7 @@ $('sim').onclick=async()=>{
   if(!simOn){clearInterval(simTimer);return;}
   const start=demoStartPosition();
   pos={lat:start.lat,lon:start.lon,sog:ms(+$('simSpeed').value||5.5),cog:+$('simHeading').value||210};
+  positionSource='demo';
   if(marks.length) active=marks.length>1?1:0;
   resetBoatNav();
   fetchData(pos.lat,pos.lon).finally(()=>update());
@@ -2255,6 +2312,7 @@ function applyLiveGpsPosition(p){
     if(moved > 3) cog = bearing(prev.lat, prev.lon, lat, lon);
   }
   pos = { lat, lon, sog: speed, cog };
+  positionSource='gps';
   if(boatMarker) boatMarker.setLatLng([pos.lat,pos.lon]);
   map.setView([pos.lat,pos.lon], Math.max(map.getZoom(), 15));
   const acc = Number.isFinite(p.coords.accuracy) ? Math.round(p.coords.accuracy) : null;
@@ -2317,6 +2375,7 @@ $('sample').onclick=()=>{
   marks=[{name:'Start',lat:59.2015,lon:10.7663,type:'start'},{name:'Bøye 2',lat:59.2165,lon:10.7705,type:'runding'},{name:'Bunn',lat:59.193,lon:10.792,type:'runding'},{name:'Mål',lat:59.2017,lon:10.767,type:'mål'}];
   active=0;
   pos={lat:marks[0].lat,lon:marks[0].lon,sog:ms(+$('simSpeed').value||5.5),cog:+$('simHeading').value||210};
+  positionSource='course-start';
   active=marks.length>1?1:0;
   resetBoatNav();
   save();update();
@@ -2524,6 +2583,7 @@ if(importInput && typeof importInput.addEventListener === 'function'){
       const [sLat, sLon] = coords[0];
       const w = nearestWater(sLat, sLon);
       pos = { lat: w.lat, lon: w.lon, sog: ms(+$('simSpeed').value||5.5), cog: +$('simHeading').value||210 };
+      positionSource='import';
       // Add imported points to marks array. Assign types and names.
       coords.forEach((ll, idx) => {
         const [lat, lon] = ll;
