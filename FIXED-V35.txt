@@ -1,0 +1,23 @@
+REV 35 – Orange future polar router
+
+Endring:
+- Rød rute er fortsatt aktivt legg fra båtens nåværende posisjon til aktiv rundingsbøye/mål.
+- Oransje rute er nå neste legg, men beregnes med samme polarbaserte taktiske motor som rød rute.
+- Oransje rute viser anbefalt første kurs, ETA og SLÅ/GYB-punkter i oransje.
+- Når båten runder og active flyttes til neste legg, bygges samme type taktiske plan som rød rute automatisk.
+- Ruten holdes låst/stabil i ca. 60 sekunder og rebuildes når vær/strøm/polar/bane endres.
+- Ingen rundingsbuer er lagt tilbake; demo-båtens bane holdes mark-for-mark.
+
+Teknisk:
+- Ny futureTacticalLock for neste legg, separat fra tacticalRouteLock for aktiv rød rute.
+- Ny futureTacticalPlanFor() bruker futureLegBaseRoute() + makeTacticalRoute().
+- drawFutureTacticalCourse() tegner ikke lenger bare baselinja; den tegner taktisk polar-rute i oransje.
+- Test lagt til: neste legg rett opp mot vinden skal gi oransje SLÅ-rute.
+
+Verifisering:
+- npm test
+- node --check app.js
+- node --check sw.js
+- node --check server/route-api.mjs
+- navigation.test.js
+- route-api.test.mjs

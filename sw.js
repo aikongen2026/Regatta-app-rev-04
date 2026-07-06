@@ -1,10 +1,10 @@
-const CACHE = 'regatta-pwa-2026-07-05-v33-static-polar-race-router';
+const CACHE = 'regatta-pwa-2026-07-05-v35-orange-future-polar-router';
 const ASSETS = [
   './',
   './index.html',
-  './app.js?v=2026-07-05-v33-static-polar-race-router',
-  './style.css?v=2026-07-05-v33-static-polar-race-router',
-  './manifest.webmanifest?v=2026-07-05-v33-static-polar-race-router',
+  './app.js?v=2026-07-05-v35-orange-future-polar-router',
+  './style.css?v=2026-07-05-v35-orange-future-polar-router',
+  './manifest.webmanifest?v=2026-07-05-v35-orange-future-polar-router',
   './icon-192.png',
   './icon-512.png'
 ];

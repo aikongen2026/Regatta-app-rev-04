@@ -18,9 +18,10 @@ let showFullTacticalCourse = localStorage.regattaShowFullTacticalCourse === '1';
 // boat position updates.  The lock is reset only when the active mark,
 // weather signature or polar setup changes enough to justify a new plan.
 let tacticalRouteLock = { key: '', route: null, turns: [], mode: 'direct', nextIdx: 1, createdAt: 0, pending: false };
+let futureTacticalLock = { key: '', route: null, turns: [], mode: 'direct', createdAt: 0 };
 let boatNav = { active: null, route: [], idx: 1, pending: false, source: 'client' };
 let recommendedNav = { key: '', route: null, pending: false, error: null, t: 0 };
-const APP_VERSION = '2026-07-05-v33-static-polar-race-router';
+const APP_VERSION = '2026-07-05-v35-orange-future-polar-router';
 const TACTICAL_REPLAN_INTERVAL_MS = 60 * 1000;
 const TACTICAL_OFF_ROUTE_REPLAN_METERS = 520;
 const SAME_ORIGIN_ROUTE_API = ['localhost','127.0.0.1'].includes(location.hostname) || !/github\.io$/i.test(location.hostname)
@@ -1136,6 +1137,7 @@ function safeStepToward(from,target,meters,preferredBrg=null){
 function resetBoatNav(){
   boatNav = { active: null, route: [], idx: 1, pending: false, source: 'client', rounding: false, roundingPlanned: false };
   tacticalRouteLock = { key: '', route: null, turns: [], mode: 'direct', nextIdx: 1, createdAt: 0, pending: false };
+  futureTacticalLock = { key: '', route: null, turns: [], mode: 'direct', createdAt: 0 };
 }
 
 function navTargetForMark(mark){
@@ -1268,33 +1270,19 @@ function requestServerBoatRoute(target,extraRoute=[],rounding=false,roundingPlan
 
 function planBoatRouteToActive(){
   if(!pos||!marks.length||active>=marks.length)return null;
-  let target=navTargetForMark(marks[active]);
-  let extraRoute=[], roundingPlanned=false;
-  if(shouldRoundActiveMark()){
-    // Planlegg som i regatta: seil til inn-punktet, ta bue rundt bøya, ut mot neste legg.
-    extraRoute=roundingRouteForIndex(active,{lat:pos.lat,lon:pos.lon});
-    if(extraRoute.length)target=routePointObj(extraRoute[0]);
-    roundingPlanned=true;
-  }
+  const target=navTargetForMark(marks[active]);
 
-  // v33: demo-/sim-båten skal følge samme polarbaserte taktiske rute som den
-  // røde anbefalingen, ikke en passiv rettlinjet vannrute.  Dermed ser man SLÅ
-  // og GYB i simulatoren når merket ligger i no-go eller dyp lens.
-  if(weather?.wind){
-    try{
-      const tactical=recommendedRouteTo(marks[active]);
-      if(Array.isArray(tactical)&&tactical.length>1){
-        boatNav={active,route:tactical.map(routePointArr),idx:1,pending:false,source:'polar-tactical',rounding:false,roundingPlanned:roundingPlanned||!!lastTacticalPlan.roundingPlanned};
-        return activeRouteTarget(target);
-      }
-    }catch(err){
-      console.warn('Tactical boat route failed, falling back to sea route',err);
-    }
+  // v34: demo/live boat navigation follows the set course mark-by-mark.  It
+  // does not follow the red polar recommendation.  Red = tactical advice,
+  // boat/blue/orange = selected race course.
+  const A=[pos.lat,pos.lon], B=[target.lat,target.lon];
+  let route=[A,B];
+  if(!routeSegmentIsSafe(route)){
+    try{ route=waterRoute(A,B); }catch{ route=safePartialRoute(A,B); }
   }
+  if(!Array.isArray(route)||route.length<2)route=[A,B];
 
-  if(ROUTE_API_URL){requestServerBoatRoute(target,extraRoute,false,roundingPlanned);return activeRouteTarget(target);}
-  const route=appendRoute(waterRoute([pos.lat,pos.lon],[target.lat,target.lon]),extraRoute);
-  boatNav={active,route,idx:1,pending:false,source:'client',rounding:false,roundingPlanned};
+  boatNav={active,route,idx:1,pending:false,source:'course-leg',rounding:false,roundingPlanned:false};
   return activeRouteTarget(target);
 }
 
@@ -1354,13 +1342,13 @@ function routeKeyForRecommendation(target, rec){
     mark.name||''
   ].join(',')).join(';');
 
-  // v33: the tactical plan is intentionally stable.  Do not include live/demo
+  // v34: the tactical plan is intentionally stable.  Do not include live/demo
   // boat position in the key; the locked SLÅ/GYB geometry is held for one
   // minute and then rebuilt from the current position/weather.  This prevents
   // the red route from jumping on every simulator/GPS tick while still updating
   // regularly from fresh weather.
   return [
-    'polar-v33-static-minute-router',
+    'polar-v35-orange-future-polar-router',
     active, marks.length, courseSig,
     qcoord(target.lat,5), qcoord(target.lon,5),
     currentPolarMode(),
@@ -1585,8 +1573,17 @@ function polarRoutingBoatSpeed(twsKt,twaDeg,mode=currentPolarMode(),polar=curren
   return Math.max(0,polarBoatSpeed(twsKt,twa,mode));
 }
 
+function waveSpeedFactor(courseDeg, marine={}){
+  const h=Number(marine.wave_height);
+  const waveDir=Number(marine.wave_direction);
+  if(!Number.isFinite(h)||h<=0||!Number.isFinite(waveDir))return 1;
+  // Moderate ETA penalty in head/forward seas. This keeps the routing free,
+  // deterministic and based on the same open weather/marine data shown on map.
+  const head=Math.max(0, Math.cos(rad(diff(waveDir,courseDeg))));
+  return clamp(1 - Math.min(0.24, h*0.075*head), 0.76, 1);
+}
 function courseGroundSpeedMs(boatSpeedKt,courseDeg,marine={}){
-  let v=ms(boatSpeedKt||0);
+  let v=ms(boatSpeedKt||0) * waveSpeedFactor(courseDeg, marine);
   if(Number.isFinite(marine.ocean_current_velocity) && Number.isFinite(marine.ocean_current_direction)){
     // Open-Meteo marine current direction is used as "set/to" in the app.
     v += marine.ocean_current_velocity*Math.cos(rad(diff(marine.ocean_current_direction,courseDeg)));
@@ -1625,7 +1622,7 @@ function buildTwoBoardPlan(A,B,legBrg,legMeters,courseA,courseB,label,mode,twsKt
   const boatA=polarRoutingBoatSpeed(twsKt,twaA,polarMode,polar);
   const boatB=polarRoutingBoatSpeed(twsKt,twaB,polarMode,polar);
   if(boatA<=0 || boatB<=0)return null;
-  const minBoard=Math.max(18,Math.min(55,legMeters*0.18));
+  const minBoard=Math.max(6,Math.min(26,legMeters*0.07));
   if(solved.a<minBoard || solved.b<minBoard)return null;
 
   const vA=courseGroundSpeedMs(boatA,courseA,legSample?.marine||{});
@@ -1806,18 +1803,11 @@ function activeLegBaseRoute(from,target){
 }
 
 function activeTacticalTarget(target){
-  let routeTarget=target;
-  let extraRoute=[];
-  if(target===marks[active] && shouldRoundActiveMark()){
-    const fromOverride=pos ? {lat:pos.lat,lon:pos.lon} : marks[Math.max(0,active-1)];
-    extraRoute=roundingRouteForIndex(active,fromOverride);
-    if(Array.isArray(extraRoute) && extraRoute.length){
-      routeTarget={lat:extraRoute[0][0],lon:extraRoute[0][1],name:target.name,type:target.type};
-    } else {
-      extraRoute=[];
-    }
-  }
-  return {routeTarget,extraRoute};
+  // v34: tactical guidance targets the actual active buoy/mark.  Rounding arcs
+  // are not inserted into the recommended red route; the course geometry stays
+  // Start → marks → Finish, while the red line only shows the fastest sailing
+  // choice for the current leg (direct, SLÅ or GYB).
+  return {routeTarget: target, extraRoute: []};
 }
 
 function appendExtraRouteToPlan(plan,extraRoute,legSample=null){
@@ -1834,19 +1824,17 @@ function appendExtraRouteToPlan(plan,extraRoute,legSample=null){
 }
 
 function recommendedRouteTo(target){
-  const {routeTarget,extraRoute}=activeTacticalTarget(target);
+  const {routeTarget}=activeTacticalTarget(target);
   const from={lat:pos.lat,lon:pos.lon};
   const rec=recommendedCourseTo(routeTarget);
   const base=activeLegBaseRoute(from,routeTarget);
   requestRouteWeatherField(base.route);
 
-  // v33: route the active leg to the correct rounding entry point, then append
-  // the rounding arc.  The polar router is run on every safe sub-leg so a buoy
-  // in the no-go cone produces explicit SLÅ waypoints instead of a direct line.
-  const fallbackPlan=appendExtraRouteToPlan(makeTacticalRoute(base.route,rec),extraRoute,legWeatherSample(base.route[0],base.route[base.route.length-1]));
+  const fallbackPlan=makeTacticalRoute(base.route,rec);
   fallbackPlan.safeRoute=!base.directClear;
   if(!base.directClear && fallbackPlan.mode==='direct')fallbackPlan.mode='safe';
-  const key=routeKeyForRecommendation(target,rec)+'|'+(base.directClear?'clear':'safe')+'|'+(extraRoute.length?'round':'plain')+'|v33static';
+  fallbackPlan.roundingPlanned=false;
+  const key=routeKeyForRecommendation(target,rec)+'|'+(base.directClear?'clear':'safe')+'|plain|v35orange';
 
   function useLockedPlan(plan){
     const idx=advanceLockedTacticalProgress(plan.route);
@@ -1861,7 +1849,7 @@ function recommendedRouteTo(target){
       routeMeters:plan.routeMeters,
       safeRoute:!!plan.safeRoute,
       usedPolar:!!plan.usedPolar,
-      roundingPlanned:!!plan.roundingPlanned,
+      roundingPlanned:false,
       createdAt:plan.createdAt||Date.now()
     };
     return visibleRoute;
@@ -1880,7 +1868,7 @@ function recommendedRouteTo(target){
     routeMeters:fallbackPlan.routeMeters,
     safeRoute:!!fallbackPlan.safeRoute,
     usedPolar:!!fallbackPlan.usedPolar,
-    roundingPlanned:!!fallbackPlan.roundingPlanned,
+    roundingPlanned:false,
     pending:false,
     error:null,
     t:Date.now()
@@ -1894,7 +1882,7 @@ function recommendedRouteTo(target){
     routeMeters:fallbackPlan.routeMeters,
     safeRoute:!!fallbackPlan.safeRoute,
     usedPolar:!!fallbackPlan.usedPolar,
-    roundingPlanned:!!fallbackPlan.roundingPlanned,
+    roundingPlanned:false,
     nextIdx:1,
     createdAt:Date.now(),
     pending:false
@@ -1911,7 +1899,7 @@ function clearFutureTacticalOverlays(){
 function setFullTacticalButtonLabel(){
   const btn=$('toggleFullTactics');
   if(btn){
-    btn.textContent = showFullTacticalCourse ? 'Kun aktiv legg' : 'Vis hele taktisk bane';
+    btn.textContent = showFullTacticalCourse ? 'Skjul neste legg' : 'Vis neste legg';
     btn.classList.toggle('activeMode', !!showFullTacticalCourse);
   }
 }
@@ -1927,58 +1915,128 @@ function legRecFromPoints(A,B){
 function futureLegBaseRoute(fromMark,toMark){
   if(!fromMark||!toMark)return [];
   const A=[fromMark.lat,fromMark.lon], B=[toMark.lat,toMark.lon];
+  const direct=[A,B];
+  if(routeSegmentIsSafe(direct))return direct;
   let base=[];
   try{ base=waterRoute(A,B); }catch{ base=[A,B]; }
   return Array.isArray(base)&&base.length>1 ? base : [A,B];
 }
 
+function futureRouteKey(fromMark,toMark,baseRoute){
+  const w=weather?.wind||{}, m=weather?.marine||{};
+  const q=(v,step=1)=>Number.isFinite(v)?Math.round(v/step)*step:0;
+  const qcoord=(v,digits=5)=>Number.isFinite(v)?Number(v).toFixed(digits):'0';
+  const baseSig=(baseRoute||[]).map(p=>`${qcoord(p[0],4)},${qcoord(p[1],4)}`).join(';');
+  return [
+    'future-polar-v35-orange',
+    active,
+    qcoord(fromMark?.lat,5), qcoord(fromMark?.lon,5),
+    qcoord(toMark?.lat,5), qcoord(toMark?.lon,5),
+    baseSig,
+    currentPolarMode(),
+    q(w.wind_direction_10m,4),
+    q(w.wind_speed_10m,0.25),
+    q(m.ocean_current_direction,10),
+    q(m.ocean_current_velocity,0.05),
+    q(m.wave_height,0.2)
+  ].join('|');
+}
+
+function futureRouteNeedsReplan(key, lockedRoute){
+  if(!Array.isArray(lockedRoute)||lockedRoute.length<2)return true;
+  if(futureTacticalLock.key!==key)return true;
+  return Date.now()-(futureTacticalLock.createdAt||0) >= TACTICAL_REPLAN_INTERVAL_MS;
+}
+
+function futureTacticalPlanFor(fromMark,toMark){
+  if(!fromMark||!toMark)return {route:[],turns:[],mode:'direct',timeSeconds:null,routeMeters:0};
+  const base=futureLegBaseRoute(fromMark,toMark);
+  if(!Array.isArray(base)||base.length<2)return {route:[],turns:[],mode:'direct',timeSeconds:null,routeMeters:0};
+  requestRouteWeatherField(base);
+  const key=futureRouteKey(fromMark,toMark,base);
+  if(!futureRouteNeedsReplan(key, futureTacticalLock.route)){
+    return {
+      route: futureTacticalLock.route,
+      turns: futureTacticalLock.turns||[],
+      mode: futureTacticalLock.mode||'direct',
+      timeSeconds: futureTacticalLock.timeSeconds,
+      routeMeters: futureTacticalLock.routeMeters,
+      safeRoute: !!futureTacticalLock.safeRoute,
+      usedPolar: !!futureTacticalLock.usedPolar,
+      locked: true
+    };
+  }
+
+  const rec=legRecFromPoints(base[0],base[base.length-1]);
+  const plan=makeTacticalRoute(base,rec);
+  plan.safeRoute=!routeSegmentIsSafe([[fromMark.lat,fromMark.lon],[toMark.lat,toMark.lon]]);
+  plan.roundingPlanned=false;
+  futureTacticalLock={
+    key,
+    route:plan.route,
+    turns:plan.turns||[],
+    mode:plan.mode||'direct',
+    timeSeconds:plan.timeSeconds,
+    routeMeters:plan.routeMeters,
+    safeRoute:!!plan.safeRoute,
+    usedPolar:!!plan.usedPolar,
+    createdAt:Date.now()
+  };
+  return plan;
+}
+
+function labelActionForMode(mode){
+  return mode==='kryss' ? 'til SLÅ' : mode==='lens' ? 'til GYB' : mode==='safe' ? 'trygg rute' : 'mot merke';
+}
+
+function addFutureLegLabel(route,plan,toMark){
+  if(!Array.isArray(route)||route.length<2)return;
+  const a=route[0], b=route[1];
+  const firstCourse=Math.round(bearing(a[0],a[1],b[0],b[1]));
+  const firstDist=distance(a[0],a[1],b[0],b[1]);
+  const mid=dest(a[0],a[1],firstCourse,Math.min(firstDist*.48,430));
+  const km=firstDist>=1000 ? `${(firstDist/1000).toFixed(1)} km` : `${Math.round(firstDist)} m`;
+  const etaTxt=Number.isFinite(plan?.timeSeconds)?` · ETA ${formatDuration(plan.timeSeconds)}`:'';
+  const html=`<div class="futureLegLabel"><b>NESTE ${firstCourse}°</b><span>${km} ${labelActionForMode(plan?.mode)}${etaTxt}</span><span>${esc(toMark?.name||'neste merke')}</span></div>`;
+  const marker=L.marker([mid.lat,mid.lon],{icon:L.divIcon({html,iconSize:[132,44],iconAnchor:[66,22],className:'tackIcon'}),interactive:false}).addTo(map);
+  futureTacticalOverlays.push(marker);
+}
+
+function addFutureTurnLabels(turns){
+  for(const turn of turns||[]){
+    const html=`<div class="futureTackLabel"><b>${turn.label}</b><span>${turn.course}°</span></div>`;
+    const marker=L.marker([turn.lat,turn.lon],{icon:L.divIcon({html,iconSize:[48,28],iconAnchor:[24,14],className:'tackIcon'}),interactive:false}).addTo(map);
+    futureTacticalOverlays.push(marker);
+  }
+}
+
 function drawFutureTacticalCourse(){
   clearFutureTacticalOverlays();
-  if(!showFullTacticalCourse || !marks.length || active>=marks.length-1 || !weather)return;
+  if(!showFullTacticalCourse || !marks.length || active>=marks.length-1)return;
 
-  for(let i=active+1;i<marks.length;i++){
-    const fromMark=marks[i-1], toMark=marks[i];
-    let toForRouting=toMark;
-    let extraRoute=[];
-    if(toMark.type==='runding' && i>0 && i<marks.length-1){
-      extraRoute=roundingRouteForIndex(i,fromMark);
-      if(Array.isArray(extraRoute)&&extraRoute.length){
-        toForRouting={lat:extraRoute[0][0],lon:extraRoute[0][1],name:toMark.name,type:toMark.type};
-      } else {
-        extraRoute=[];
-      }
-    }
+  // v35: orange is the same polar/ETA recommendation engine as red, but for
+  // the next leg (current target mark -> following mark).  It stays orange only
+  // while it is the next leg; when active advances, that leg is rebuilt as the
+  // active red route from the boat position.
+  const fromMark=marks[active];
+  const toMark=marks[active+1];
+  if(!fromMark||!toMark)return;
 
-    const baseObj=futureLegBaseRoute(fromMark,toForRouting);
-    if(!Array.isArray(baseObj)||baseObj.length<2)continue;
-    const rec={course:bearing(baseObj[0][0],baseObj[0][1],baseObj[baseObj.length-1][0],baseObj[baseObj.length-1][1]),polar:currentPolar()};
-    const plan=appendExtraRouteToPlan(makeTacticalRoute(baseObj,rec),extraRoute,legWeatherSample(baseObj[0],baseObj[baseObj.length-1]));
-    const route=Array.isArray(plan.route)&&plan.route.length>1 ? plan.route : baseObj;
+  const plan=futureTacticalPlanFor(fromMark,toMark);
+  let route=plan.route;
+  if(!Array.isArray(route)||route.length<2)route=[[fromMark.lat,fromMark.lon],[toMark.lat,toMark.lon]];
 
-    const line=L.polyline(route,{
-      color:'#fb923c',
-      weight:3.2,
-      opacity:.72,
-      dashArray:'5 9',
-      interactive:false
-    }).addTo(map);
-    futureTacticalOverlays.push(line);
+  const line=L.polyline(route,{
+    color:'#f59e0b',
+    weight:3.8,
+    opacity:.94,
+    dashArray:'8 8',
+    interactive:false
+  }).addTo(map);
+  futureTacticalOverlays.push(line);
 
-    const a=route[0], b=route[Math.min(1,route.length-1)];
-    const c=Math.round(bearing(a[0],a[1],b[0],b[1]));
-    const d=distance(a[0],a[1],b[0],b[1]);
-    const mid=dest(a[0],a[1],c,Math.min(d*.44,360));
-    const mode=plan.mode==='kryss'?'SLÅ-plan':plan.mode==='lens'?'GYB-plan':'plan';
-    const html=`<div class="futureLegLabel"><b>Legg ${i+1}</b><span>${c}° ${mode}</span></div>`;
-    const marker=L.marker([mid.lat,mid.lon],{icon:L.divIcon({html,iconSize:[78,28],iconAnchor:[39,14],className:'tackIcon'}),interactive:false}).addTo(map);
-    futureTacticalOverlays.push(marker);
-
-    for(const turn of (plan.turns||[])){
-      const htmlTurn=`<div class="futureTurnLabel"><b>${turn.label}</b><span>${turn.course}°</span></div>`;
-      const tm=L.marker([turn.lat,turn.lon],{icon:L.divIcon({html:htmlTurn,iconSize:[46,26],iconAnchor:[23,13],className:'tackIcon'}),interactive:false}).addTo(map);
-      futureTacticalOverlays.push(tm);
-    }
-  }
+  addFutureLegLabel(route,plan,toMark);
+  addFutureTurnLabels(plan.turns||[]);
 }
 
 
@@ -2023,7 +2081,7 @@ function renderRecommended(){
 
 
 function autoAdvanceActiveLegIfPassed(){
-  if(simOn || boatNav?.rounding || boatNav?.roundingPlanned)return false; // Demo-rundingsbuer håndteres av advanceBoatOnCourse.
+  if(boatNav?.pending)return false;
   if(!pos || !marks.length || active>=marks.length-1)return false;
   const m=marks[active];
   if(!m)return false;
@@ -2071,14 +2129,13 @@ function update(){
   const nextTurn=(lastTacticalPlan.turns||[]).find(turn => distance(pos.lat,pos.lon,turn.lat,turn.lon)>30);
   const etaNote=Number.isFinite(lastTacticalPlan.etaSeconds) ? ` ETA ${formatDuration(lastTacticalPlan.etaSeconds)}.` : '';
   const safeNote=lastTacticalPlan.safeRoute ? ' Trygg sjørute rundt land/grunner er tatt med.' : '';
-  const roundingNote=lastTacticalPlan.roundingPlanned ? ' Rundingsbue rundt bøya er tatt med.' : '';
-  const tacticText=lastTacticalPlan.mode==='kryss'
-    ? `Kryss aktiv: seil ${Math.round(nextBrg)}° ca. ${Math.round(nextDst)} m til neste SLÅ-punkt.${etaNote}${safeNote}${roundingNote}`
+    const tacticText=lastTacticalPlan.mode==='kryss'
+    ? `Kryss aktiv: seil ${Math.round(nextBrg)}° ca. ${Math.round(nextDst)} m til neste SLÅ-punkt.${etaNote}${safeNote}`
     : lastTacticalPlan.mode==='lens'
-      ? `Gybe/lens aktiv: seil ${Math.round(nextBrg)}° ca. ${Math.round(nextDst)} m til neste GYB-punkt.${etaNote}${safeNote}${roundingNote}`
+      ? `Gybe/lens aktiv: seil ${Math.round(nextBrg)}° ca. ${Math.round(nextDst)} m til neste GYB-punkt.${etaNote}${safeNote}`
       : lastTacticalPlan.mode==='safe'
-        ? `Følg trygg sjørute mot ${t.name}.${etaNote}${roundingNote} Ingen SLÅ/GYB trengs på denne delen.`
-        : `Direkte raskeste seilbare kurs ${Math.round(nextBrg)}°.${etaNote}${roundingNote} Ingen SLÅ/GYB anbefalt nå.`;
+        ? `Følg trygg sjørute mot ${t.name}.${etaNote} Ingen SLÅ/GYB trengs på denne delen.`
+        : `Direkte raskeste seilbare kurs ${Math.round(nextBrg)}°.${etaNote} Ingen SLÅ/GYB anbefalt nå.`;
 
   const polarNote=rec.boatSpeed!=null && rec.twa!=null
     ? `Polar ${rec.polar.label}: ${rec.boatSpeed.toFixed(1)} kn ved TWA ${Math.round(rec.twa)}° / TWS ${Math.round(rec.twsKt)} kn.`
@@ -2173,6 +2230,7 @@ async function fetchData(lat,lon){
     catch{ simWeatherFallback();setStatus('Demo'); }
   }
   recommendedNav.key=''; // vær/strøm kan endre anbefalt rute
+  futureTacticalLock.key=''; // neste legg må også bygges på nytt ved vær/strøm-endring
   renderVectors();
 }
 
@@ -2214,33 +2272,29 @@ function advanceBoatOnCourse(dtSec){
   const speedMs=ms(+$('simSpeed').value||5.5);
   pos.sog=speedMs;
 
-  // Demo-båten navigerer til bøyene via egen trygg vannrute.
-  // Rød stiplet rute er taktisk anbefaling; kurs-kortet viser nå første røde segment.
+  // Demo-båten følger løyperuten mot aktiv bøye/mål. Rød taktisk rute er bare
+  // anbefalt seilkurs og skal ikke dra demo-båten vekk fra den satte banen.
   if(marks.length){
     const radius=+$('radius').value||60;
     if(active <= 0 && distance(pos.lat,pos.lon,marks[0].lat,marks[0].lon) < radius && marks.length>1){active=1;resetBoatNav();}
     const targetMark=marks[Math.min(active,marks.length-1)];
-    const rounding=shouldRoundActiveMark();
-    let target=navTargetForMark(targetMark);
+    const target=navTargetForMark(targetMark);
     const step=Math.max(0.2,speedMs*dtSec);
     const dTarget=distance(pos.lat,pos.lon,target.lat,target.lon);
     const dMark=distance(pos.lat,pos.lon,targetMark.lat,targetMark.lon);
 
-    if(!rounding && Math.min(dTarget,dMark) <= Math.max(step,radius)){
-      // Marker bøyen som rundet når vi er innen passering, men flytt ikke båten inn på land.
+    if(Math.min(dTarget,dMark) <= Math.max(step,radius)){
       if(active < marks.length-1){active++;resetBoatNav();}
       save();return;
     }
 
     if(boatNav.active!==active||!boatNav.route||boatNav.route.length<2)planBoatRouteToActive();
-    target=activeRouteTarget(target);
     const waypoint=currentBoatWaypoint(target);
     if(!waypoint){save();return;}
     safeAdvanceTowardWaypoint(waypoint,step);
 
-    if(boatNav.route&&boatNav.idx>=boatNav.route.length-1&&distance(pos.lat,pos.lon,target.lat,target.lon)<Math.max(24,step*2)){
-      if((boatNav.rounding||boatNav.roundingPlanned) && active < marks.length-1) active++;
-      resetBoatNav();
+    if(distance(pos.lat,pos.lon,target.lat,target.lon)<Math.max(radius,step*2)){
+      if(active < marks.length-1){active++;resetBoatNav();}
     }
     if(isLand(pos.lat,pos.lon)){const w=nearestWater(pos.lat,pos.lon);pos.lat=w.lat;pos.lon=w.lon;resetBoatNav();}
     save();return;

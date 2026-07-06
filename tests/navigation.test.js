@@ -8,6 +8,8 @@ const harness = `
 global.localStorage = {};
 const elems = {};
 global.gpsState = { watchCalls: 0, clearCalls: 0, lastWatchId: 0, cleared: null };
+global.drawnPolylines = [];
+global.drawnMarkers = [];
 global.document = {
   getElementById(id) {
     return elems[id] ||= {
@@ -18,7 +20,8 @@ global.document = {
       style: {},
       hidden: false,
       onclick: null,
-      appendChild(){}
+      appendChild(){},
+      addEventListener(){}
     };
   },
   createElement() { return { style: {}, innerHTML: '', textContent: '', appendChild(){}, addEventListener(){}, append(){}, remove(){}, onclick: null }; },
@@ -26,7 +29,7 @@ global.document = {
   documentElement: { appendChild(){}, removeChild(){} }
 };
 global.window = { addEventListener(){}, _vecTimer: null };
-global.location = { search: '?routeApi=off' };
+global.location = { search: '?routeApi=off', hostname: 'localhost', origin: 'http://localhost:3000' };
 global.navigator ||= {};
 global.navigator.serviceWorker = { register(){ return { catch(){} }; } };
 global.navigator.geolocation = {
@@ -35,9 +38,9 @@ global.navigator.geolocation = {
 };
 global.L = {
   map(){ return { setView(){ return this; }, getBounds(){ return { getNorth(){ return 59.23; }, getSouth(){ return 59.18; }, getEast(){ return 10.85; }, getWest(){ return 10.72; } }; }, on(){}, getZoom(){ return 13; }, getContainer(){ return { addEventListener(){} }; }, mouseEventToLatLng(t){ return { lat: t.clientY || 59.2, lng: t.clientX || 10.8 }; } }; },
-  tileLayer(){ return { addTo(){} }; },
-  polyline(pts,opt){ return { pts, opt, addTo(){ return this; }, remove(){} }; },
-  marker(){ return { addTo(){ return this; }, bindPopup(){ return this; }, on(){ return this; }, setLatLng(){}, setIcon(){}, remove(){} }; },
+  tileLayer(){ return { addTo(){ return this; } }; },
+  polyline(pts,opt){ const o={ pts, opt, addTo(){ drawnPolylines.push(this); return this; }, remove(){} }; return o; },
+  marker(latlng,opt){ const o={ latlng, opt, addTo(){ drawnMarkers.push(this); return this; }, bindPopup(){ return this; }, on(){ return this; }, setLatLng(){}, setIcon(){}, remove(){} }; return o; },
   divIcon(x){ return x; }
 };
 global.prompt = () => '2';
@@ -46,7 +49,7 @@ global.fetch = async () => ({ json: async () => ({ current: {} }) });
 `;
 
 const testCode = `
-weather = { wind: { wind_direction_10m: 177, wind_speed_10m: 4.7 }, marine: { ocean_current_velocity: 0.55, ocean_current_direction: 87, wave_height: 0.4 } };
+weather = { wind: { wind_direction_10m: 177, wind_speed_10m: 4.7 }, marine: { ocean_current_velocity: 0.55, ocean_current_direction: 87, wave_height: 0.4, wave_direction: 180 } };
 marks = [
   { name: 'Start', lat: 59.180, lon: 10.760, type: 'start' },
   { name: 'Bøye 2', lat: 59.180, lon: 10.790, type: 'runding' },
@@ -58,34 +61,31 @@ active = 1;
 
 advanceBoatOnCourse(1);
 update();
-assert.notEqual(boatNav.rounding, true, 'boat should not start the buoy-rounding arc while still far away from the rounding mark');
-assert.equal(boatNav.roundingPlanned, true, 'boat should plan an entry-arc-exit route for a rounding mark');
-assert.ok(boatNav.route.length >= 7, 'planned rounding route should include multiple arc points around the buoy');
-assert.equal(boatNav.source, 'polar-tactical', 'demo boat should follow the same polar tactical route as the red recommendation');
+assert.equal(boatNav.source, 'course-leg', 'demo boat should follow the selected race course, not the red polar recommendation');
+assert.equal(boatNav.roundingPlanned, false, 'red/båt route should not insert artificial rounding arcs');
+assert.ok(boatNav.route.length >= 2, 'demo boat should have a mark-to-mark course route');
 const finalPlanned = boatNav.route[boatNav.route.length - 1];
-assert.ok(distance(finalPlanned[0], finalPlanned[1], marks[1].lat, marks[1].lon) > (+$('radius').value || 60) * 0.65, 'planned rounding should exit away from the buoy, not at the buoy center');
+assert.ok(distance(finalPlanned[0], finalPlanned[1], marks[1].lat, marks[1].lon) < 3, 'demo boat route should target the actual active buoy point');
 
 const displayPts = courseDisplayRoute();
 assert.equal(displayPts.length, marks.length, 'blue course display should stay as the user-entered route through marks');
 assert.deepEqual(displayPts[1], [marks[1].lat, marks[1].lon], 'blue route should pass through the actual buoy point');
 
-const track = [{ lat: pos.lat, lon: pos.lon, active }];
 for (let i = 0; i < 1600 && active < 2; i++) {
   advanceBoatOnCourse(1);
   if (i % 20 === 0) update();
-  track.push({ lat: pos.lat, lon: pos.lon, active });
 }
-
-assert.ok(active >= 2, 'demo boat should round the buoy before continuing to the next mark');
+assert.ok(active >= 2, 'demo boat should advance to the next mark after entering the rounding radius');
 assert.ok(!isLand(pos.lat, pos.lon), 'demo boat should remain on water');
 
-const buoy = marks[1];
-const nearBuoyAngles = track
-  .filter(p => distance(p.lat, p.lon, buoy.lat, buoy.lon) < (+$('radius').value || 60) * 1.35)
-  .map(p => bearing(buoy.lat, buoy.lon, p.lat, p.lon));
-let maxSweep = 0;
-for (const a of nearBuoyAngles) for (const b of nearBuoyAngles) maxSweep = Math.max(maxSweep, Math.abs(diff(a, b)));
-assert.ok(nearBuoyAngles.length >= 4 && maxSweep >= 100, 'demo boat should visibly sail around the rounding buoy before continuing');
+showFullTacticalCourse = true;
+futureTacticalOverlays = [];
+drawnPolylines = [];
+drawFutureTacticalCourse();
+const orange = drawnPolylines.find(p => p.opt && p.opt.color === '#f59e0b');
+assert.ok(orange, 'next leg should be drawn in orange when future leg display is enabled');
+assert.ok(distance(orange.pts[0][0], orange.pts[0][1], marks[active].lat, marks[active].lon) < 2, 'orange next leg should start on the active mark');
+assert.ok(distance(orange.pts[orange.pts.length-1][0], orange.pts[orange.pts.length-1][1], marks[active+1].lat, marks[active+1].lon) < 2, 'orange next leg should end on the next mark');
 
 let target = marks[Math.min(active, marks.length - 1)];
 const red = recommendedRouteTo(target);
@@ -97,6 +97,8 @@ assert.equal(typeof polarBoatSpeed, 'function', 'polar lookup should be availabl
 assert.equal(typeof recommendedCourseTo, 'function', 'polar-based course recommendation should be available');
 assert.ok(polarBoatSpeed(12, 52, 'orc') > 6 && polarBoatSpeed(12, 52, 'orc') < 7, 'ORC polar lookup should return expected boat speed range');
 assert.ok(polarBoatSpeed(12, 150, 'nonspin') < polarBoatSpeed(12, 150, 'orc'), 'non-spin polar should be slower downwind than full ORC setup');
+assert.ok(waveSpeedFactor(180, { wave_height: 1.2, wave_direction: 180 }) < waveSpeedFactor(0, { wave_height: 1.2, wave_direction: 180 }), 'head seas should slow ETA routing more than following seas');
+
 const upwindTarget = { lat: dest(pos.lat, pos.lon, 177, 1000).lat, lon: dest(pos.lat, pos.lon, 177, 1000).lon };
 const rec = recommendedCourseTo(upwindTarget);
 assert.ok(Math.abs(diff(rec.course, 177)) >= 35, 'polar-based recommendation should avoid sailing straight into the wind');
@@ -106,7 +108,7 @@ tacticalRouteLock = { key: '', route: null, turns: [], mode: 'direct', nextIdx: 
 recommendedNav = { key: '', route: null, pending: false, error: null, t: 0 };
 routeWeatherField = { key: '', points: [], sig: '', t: 0 };
 pos = { lat: 59.180, lon: 10.760, sog: ms(5.5), cog: 177 };
-weather = { wind: { wind_direction_10m: 177, wind_speed_10m: 4.7 }, marine: { ocean_current_velocity: 0, ocean_current_direction: 90, wave_height: 0.4 } };
+weather = { wind: { wind_direction_10m: 177, wind_speed_10m: 4.7 }, marine: { ocean_current_velocity: 0, ocean_current_direction: 90, wave_height: 0.4, wave_direction: 180 } };
 const noGoMark = dest(pos.lat, pos.lon, 177, 1000);
 marks = [
   { name: 'Start', lat: pos.lat, lon: pos.lon, type: 'start' },
@@ -114,13 +116,37 @@ marks = [
 ];
 active = 1;
 const tackRoute = recommendedRouteTo(marks[1]);
-assert.ok(tackRoute.length >= 3, 'active route should add a tack point when the mark is inside the ORC no-go cone');
+assert.ok(tackRoute.length >= 3, 'active red route should add a tack point when the mark is inside the ORC no-go cone');
 assert.equal(lastTacticalPlan.mode, 'kryss', 'upwind no-go route should be marked as kryss');
 assert.ok((lastTacticalPlan.turns || []).some(t => t.label === 'SLÅ'), 'upwind no-go route should expose a SLÅ turn');
 const firstTackBrg = bearing(tackRoute[0][0], tackRoute[0][1], tackRoute[1][0], tackRoute[1][1]);
 const beatLimit = polarNoGoAngles(currentPolar(), kt(weather.wind.wind_speed_10m)).beat;
 assert.ok(Math.abs(diff(firstTackBrg, weather.wind.wind_direction_10m)) >= beatLimit - 1, 'first routed board should stay outside no-go angle');
 assert.ok(Number.isFinite(lastTacticalPlan.etaSeconds) && lastTacticalPlan.etaSeconds > 0, 'tactical route should include an ETA from the polar router');
+
+futureTacticalLock = { key: '', route: null, turns: [], mode: 'direct', createdAt: 0 };
+showFullTacticalCourse = true;
+drawnPolylines = [];
+futureTacticalOverlays = [];
+weather = { wind: { wind_direction_10m: 0, wind_speed_10m: 5.5 }, marine: { ocean_current_velocity: 0, ocean_current_direction: 90, wave_height: 0.3, wave_direction: 180 } };
+pos = { lat: 59.180, lon: 10.760, sog: ms(5.5), cog: 0 };
+const futureFrom = dest(pos.lat, pos.lon, 80, 120);
+const futureUpwind = dest(futureFrom.lat, futureFrom.lon, 0, 800);
+marks = [
+  { name: 'Start', lat: pos.lat, lon: pos.lon, type: 'start' },
+  { name: 'Neste startmerke', lat: futureFrom.lat, lon: futureFrom.lon, type: 'runding' },
+  { name: 'Neste oppvind', lat: futureUpwind.lat, lon: futureUpwind.lon, type: 'runding' }
+];
+active = 1;
+drawFutureTacticalCourse();
+const tacticalOrange = drawnPolylines.find(p => p.opt && p.opt.color === '#f59e0b');
+assert.ok(tacticalOrange, 'future tactical leg should be drawn in orange');
+assert.ok(tacticalOrange.pts.length >= 3, 'orange next leg should show a polar SLÅ route when the next mark is upwind');
+assert.equal(futureTacticalLock.mode, 'kryss', 'orange future route should use kryss mode for an upwind next leg');
+assert.ok((futureTacticalLock.turns || []).some(t => t.label === 'SLÅ'), 'orange future route should expose a SLÅ turn');
+assert.ok(distance(tacticalOrange.pts[0][0], tacticalOrange.pts[0][1], marks[active].lat, marks[active].lon) < 2, 'orange tactical route should start at the active target mark');
+assert.ok(distance(tacticalOrange.pts[tacticalOrange.pts.length-1][0], tacticalOrange.pts[tacticalOrange.pts.length-1][1], marks[active+1].lat, marks[active+1].lon) < 2, 'orange tactical route should end at the following mark');
+weather = { wind: { wind_direction_10m: 177, wind_speed_10m: 4.7 }, marine: { ocean_current_velocity: 0, ocean_current_direction: 90, wave_height: 0.4, wave_direction: 180 } };
 
 tacticalRouteLock = { key: '', route: null, turns: [], mode: 'direct', nextIdx: 1, createdAt: 0, pending: false };
 recommendedNav = { key: '', route: null, pending: false, error: null, t: 0 };
@@ -152,7 +178,6 @@ marks = [
   { name: 'Bunn', lat: 59.193, lon: 10.792, type: 'runding' },
   { name: 'Mål', lat: 59.2017, lon: 10.767, type: 'mål' }
 ];
-
 
 assert.equal(typeof vectorValues, 'function', 'vector indicator values should be formatted per local sample');
 const v1 = vectorValues({wind:{wind_speed_10m:4.74,wind_direction_10m:176.6},marine:{ocean_current_velocity:0.53,ocean_current_direction:86.2,wave_height:0.42,wave_direction:190}});
