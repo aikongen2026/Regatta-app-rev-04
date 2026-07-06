@@ -1,0 +1,22 @@
+REV 33 – Static Polar Race Router
+
+Fikset etter demo-sim/video:
+- Demo-båten fulgte tidligere en passiv sjørute/merking mot neste bøye, mens rød anbefalt rute kunne være noe annet. Nå følger demo-sim samme polarbaserte taktiske rute som rød anbefaling.
+- Korte oppvindslegg under ca. 140 m kunne tidligere falle tilbake til direkte kurs og dermed peke rett i no-go. Grensen er fjernet; også korte oppvindslegg får SLÅ-punkt når ORC-polar sier at direkte kurs ikke er seilbar.
+- Taktisk rute var for urolig fordi låsen inkluderte grov båtposisjon. Nå er ruten låst og mest mulig statisk i 60 sekunder. Den oppdateres på nytt ved vær-/strømendring, aktiv legg-bytte, manuell "Oppdater taktisk rute", eller etter 60 sekunder.
+- Fremtidige legg i "Vis hele taktisk bane" var tidligere oransje planlinjer direkte mellom bøyer. Nå kjøres fremtidige legg også gjennom polar-routeren og viser SLÅ/GYB-plan der det trengs.
+- Aktiv taktisk rute tar nå med rundingsbue rundt rundingsbøyer, ikke bare en strek til bøyens sentrum.
+- Rød rute får et ekstra sikkerhetsfilter slik at synlige segmenter ikke tegnes over land hvis lokal rute-/landmasken må korrigere et punkt.
+
+Polar/ruting:
+- Bruker ORC-polar for Late NOR 6263 / Nessy 94.
+- Bruker vindretning, vindstyrke og strøm i ETA-valg.
+- Velger kryss/SLÅ når bøyen ligger i no-go mot vinden.
+- Velger GYB/lens-plan når dyp lens er raskere enn rett kurs.
+- GPX-eksport bruker fortsatt den aktive røde taktiske ruten.
+
+Verifisert:
+- npm test
+- navigation.test.js sjekker nå at demo-båten bruker polar-taktisk rute.
+- navigation.test.js sjekker nå at korte no-go-legg også får SLÅ-rute.
+- navigation.test.js sjekker at taktisk rute holdes låst mellom ett-minuttsoppdateringer.

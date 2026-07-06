@@ -61,6 +61,7 @@ update();
 assert.notEqual(boatNav.rounding, true, 'boat should not start the buoy-rounding arc while still far away from the rounding mark');
 assert.equal(boatNav.roundingPlanned, true, 'boat should plan an entry-arc-exit route for a rounding mark');
 assert.ok(boatNav.route.length >= 7, 'planned rounding route should include multiple arc points around the buoy');
+assert.equal(boatNav.source, 'polar-tactical', 'demo boat should follow the same polar tactical route as the red recommendation');
 const finalPlanned = boatNav.route[boatNav.route.length - 1];
 assert.ok(distance(finalPlanned[0], finalPlanned[1], marks[1].lat, marks[1].lon) > (+$('radius').value || 60) * 0.65, 'planned rounding should exit away from the buoy, not at the buoy center');
 
@@ -120,6 +121,31 @@ const firstTackBrg = bearing(tackRoute[0][0], tackRoute[0][1], tackRoute[1][0], 
 const beatLimit = polarNoGoAngles(currentPolar(), kt(weather.wind.wind_speed_10m)).beat;
 assert.ok(Math.abs(diff(firstTackBrg, weather.wind.wind_direction_10m)) >= beatLimit - 1, 'first routed board should stay outside no-go angle');
 assert.ok(Number.isFinite(lastTacticalPlan.etaSeconds) && lastTacticalPlan.etaSeconds > 0, 'tactical route should include an ETA from the polar router');
+
+tacticalRouteLock = { key: '', route: null, turns: [], mode: 'direct', nextIdx: 1, createdAt: 0, pending: false };
+recommendedNav = { key: '', route: null, pending: false, error: null, t: 0 };
+pos = { lat: 59.180, lon: 10.760, sog: ms(5.5), cog: 177 };
+const shortNoGoMark = dest(pos.lat, pos.lon, 177, 95);
+marks = [
+  { name: 'Start', lat: pos.lat, lon: pos.lon, type: 'start' },
+  { name: 'Kort oppvind', lat: shortNoGoMark.lat, lon: shortNoGoMark.lon, type: 'mål' }
+];
+active = 1;
+const shortTackRoute = recommendedRouteTo(marks[1]);
+assert.ok(shortTackRoute.length >= 3, 'short active leg inside no-go should still produce a SLÅ route');
+assert.equal(lastTacticalPlan.mode, 'kryss', 'short no-go route should not fall back to direct');
+
+const lockedCreatedAt = tacticalRouteLock.createdAt;
+const lockedTurn = tacticalRouteLock.turns[0];
+const moved = dest(pos.lat, pos.lon, 90, 22);
+pos = { lat: moved.lat, lon: moved.lon, sog: ms(5.5), cog: 90 };
+const stableRoute = recommendedRouteTo(marks[1]);
+assert.equal(tacticalRouteLock.createdAt, lockedCreatedAt, 'tactical route should stay locked between one-minute updates');
+assert.ok(tacticalRouteLock.turns[0] && Math.abs(tacticalRouteLock.turns[0].lat - lockedTurn.lat) < 1e-10 && Math.abs(tacticalRouteLock.turns[0].lon - lockedTurn.lon) < 1e-10, 'locked SLÅ point should not jump on every position tick');
+tacticalRouteLock.createdAt = Date.now() - TACTICAL_REPLAN_INTERVAL_MS - 5;
+recommendedRouteTo(marks[1]);
+assert.ok(tacticalRouteLock.createdAt >= lockedCreatedAt, 'tactical route should be allowed to rebuild after the one-minute lock expires');
+
 marks = [
   { name: 'Start', lat: 59.2015, lon: 10.7663, type: 'start' },
   { name: 'Bøye 2', lat: 59.2165, lon: 10.7705, type: 'runding' },
