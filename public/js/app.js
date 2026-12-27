@@ -10,7 +10,7 @@ import { setupCourseImage } from './courseimage.js';
 import { autoLayout, momentOf, trimPenalty, beamAt, LIMITS } from './crew.js';
 import { crewPolar, powerOf, BOAT } from './crewpolar.js';
 
-const VERSION = '36.11.0';
+const VERSION = '36.12.0';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
