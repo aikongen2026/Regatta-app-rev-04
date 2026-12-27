@@ -6,7 +6,7 @@ import { observedShift } from './shadow.js';
 import { rounded } from './rounding.js';
 import { parsePair, parseList, parseFile, toGpx } from './io.js';
 
-const VERSION = '36.5.0';
+const VERSION = '36.5.1';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
@@ -87,7 +87,7 @@ function drawCourse() {
   courseLayer.clearLayers();
   state.marks.forEach((m, i) => {
     const marker = L.marker(ll(m), { draggable: true, icon: L.divIcon({ className: `mk${i === state.active ? ' on' : ''}`, html: String(i + 1), iconSize: [28, 28] }) })
-      .bindTooltip(m.name).addTo(courseLayer);
+      .bindTooltip(document.createTextNode(m.name)).addTo(courseLayer); // navn fra filer: aldri som HTML
     marker.on('dragend', () => { const p = marker.getLatLng(); m.lat = p.lat; m.lon = p.lng; courseChanged(); });
   });
   if (state.marks.length > 1) L.polyline(state.marks.map(ll), { color: '#fff', weight: 1.5, opacity: 0.5, dashArray: '2 6', interactive: false }).addTo(courseLayer);
