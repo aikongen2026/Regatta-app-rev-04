@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="no">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#061826">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Regatta">
+  <title>Never 2 late Regatta</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="vendor/leaflet.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="command" class="idle" role="status" aria-live="assertive">
+    <b id="cmdText">Legg inn banen</b>
+    <span id="cmdSub">Hold inne på kartet, eller gå til Bane</span>
+  </div>
+  <div id="instruments">
+    <div class="tile big"><label>Styr</label><b id="iSteer">–</b><small id="iCog"></small></div>
+    <div class="tile big"><label>Fart kn</label><b id="iSog">–</b><small id="iPct"></small></div>
+    <div class="tile"><label>Til merke</label><b id="iDist">–</b><small id="iBrg"></small></div>
+    <div class="tile"><label>ETA merke</label><b id="iEta">–</b><small id="iLeg"></small></div>
+    <div class="tile"><label>Vind</label><b id="iWind">–</b><small id="iWindSrc"></small></div>
+    <div class="tile"><label>Strøm</label><b id="iCur">–</b><small id="iShift"></small></div>
+  </div>
+  <div id="warn" hidden></div>
+  <div id="map"></div>
+
+  <main>
+    <section data-tab="seil">
+      <div class="row">
+        <button id="gps" class="primary">Start GPS</button>
+        <button id="prevMark">◀ Forrige merke</button>
+        <button id="nextMark">Neste merke ▶</button>
+      </div>
+      <p id="tackCompare" class="note"></p>
+      <p id="trendLine" class="note"></p>
+      <p id="planInfo" class="muted"></p>
+      <div class="row">
+        <label class="check"><input type="checkbox" id="voice"> Talevarsler</label>
+        <label class="check"><input type="checkbox" id="follow" checked> Kartet følger båten</label>
+        <label class="check"><input type="checkbox" id="showNext" checked> Vis neste legg</label>
+      </div>
+    </section>
+
+    <section data-tab="start" hidden>
+      <div id="clock">5:00</div>
+      <div class="row">
+        <button data-timer="300">5 min</button>
+        <button data-timer="240">4 min</button>
+        <button data-timer="60">1 min</button>
+        <button id="timerSync">Synk</button>
+        <button id="timerStop">Stopp</button>
+      </div>
+      <div class="row">
+        <button id="pingPin" class="primary">Ping pinne (her)</button>
+        <button id="pingBoat" class="primary">Ping startbåt (her)</button>
+      </div>
+      <dl>
+        <dt>Favorisert ende</dt><dd id="sBias">–</dd>
+        <dt>Til linjen</dt><dd id="sDist">–</dd>
+        <dt>Tid til linjen</dt><dd id="sTtl">–</dd>
+        <dt>Tid å brenne</dt><dd id="sBurn">–</dd>
+      </dl>
+    </section>
+
+    <section data-tab="bane" hidden>
+      <p class="muted">Hold inne på kartet for å sette start, bøyer, mål og startlinje. Merkene kan dras på plass.</p>
+      <ol id="marks"></ol>
+      <div class="row">
+        <button id="addHere">Merke der jeg er</button>
+        <button id="clearCourse" class="danger">Tøm bane</button>
+      </div>
+      <h3>Søk sted eller koordinat</h3>
+      <div class="row">
+        <input id="search" type="search" placeholder="Hankø, eller 59.2051, 10.7912">
+        <button id="searchBtn">Søk</button>
+      </div>
+      <div id="searchResults"></div>
+      <h3>Lim inn bane</h3>
+      <textarea id="coordList" rows="4" placeholder="Ett punkt per linje: 59.2051, 10.7912"></textarea>
+      <div class="row">
+        <button id="importList">Importer liste</button>
+        <label class="file">Åpne GPX / KML / GeoJSON<input id="importFile" type="file" accept=".gpx,.kml,.json,.geojson"></label>
+        <button id="exportGpx">Eksporter GPX (Navionics)</button>
+      </div>
+    </section>
+
+    <section data-tab="vind" hidden>
+      <h3>Vindskift siste 20 min</h3>
+      <p id="trendText" class="note"></p>
+      <svg id="trendChart" viewBox="0 0 320 120"></svg>
+      <p class="muted">Måles fra kursen din når du seiler bidevind med GPS på.</p>
+      <h3>Lær appen vinden</h3>
+      <p class="muted">Seil så høyt du kan på bidevind i minst 20 sekunder, og trykk på halsen du er på. Gjør det på begge halser for best treff. Dette slår værvarselet.</p>
+      <div class="row">
+        <button id="calPort" class="port">Bidevind babord halser</button>
+        <button id="calStarboard" class="starboard">Bidevind styrbord halser</button>
+      </div>
+      <h3>Eller legg inn selv</h3>
+      <div class="row">
+        <label>Retning fra °<input id="obsDir" type="number" inputmode="numeric" min="0" max="359"></label>
+        <label>Styrke m/s<input id="obsSpd" type="number" inputmode="decimal" min="0" step="0.5"></label>
+        <button id="obsSet">Bruk</button>
+        <button id="obsClear">Tilbake til varsel</button>
+      </div>
+      <p id="obsInfo" class="note"></p>
+      <h3>Varsel de neste timene</h3>
+      <table><thead><tr><th>Kl.</th><th>Vind m/s</th><th>Kast</th><th>Fra</th><th>Strøm kn</th><th>Bølge m</th></tr></thead><tbody id="forecast"></tbody></table>
+      <p id="forecastInfo" class="muted"></p>
+    </section>
+
+    <section data-tab="mer" hidden>
+      <div class="grid2">
+        <label>Seiloppsett<select id="polar"><option value="orc">ORC (med spinnaker)</option><option value="doublehanded">Double handed</option><option value="nonspin">Non-spin</option></select></label>
+        <label>Fart i % av polar<input id="performance" type="number" min="50" max="110" step="1"></label>
+        <label>Tap per slag (sek)<input id="tackPenalty" type="number" min="0" max="60"></label>
+        <label>Tap per jibb (sek)<input id="gybePenalty" type="number" min="0" max="60"></label>
+        <label>Klaring til land (m)<input id="margin" type="number" min="0" max="200"></label>
+        <label>Merke passert innen (m)<input id="radius" type="number" min="10" max="200"></label>
+        <label>Kart<select id="mapType"><option value="fishing">Sjødybder (Kartverket)</option><option value="chart">Norsk sjøkart (Kartverket)</option><option value="satellite">Satellitt</option><option value="standard">Standard</option></select></label>
+      </div>
+      <h3>Simulator (for å øve hjemme)</h3>
+      <div class="row">
+        <button id="demo">Start simulator</button>
+        <label>Tempo<select id="demoRate"><option value="1">1×</option><option value="5" selected>5×</option><option value="20">20×</option></select></label>
+        <label>Følg<select id="demoMode"><option value="course">banen merke for merke</option><option value="route">anbefalt rute</option></select></label>
+        <button id="demoCourse">Legg inn Hankø-bane</button>
+      </div>
+      <h3>Logg</h3>
+      <div class="row">
+        <button id="exportTrack">Last ned seilt spor</button>
+        <button id="clearTrack">Slett spor</button>
+      </div>
+      <p class="muted">Rødt stiplet = anbefalt kurs nå. Oransje = neste legg. Grå = laylines. Appen bruker OpenStreetMap-kystlinje og kjenner ikke dybder – den erstatter ikke sjøkart og utkikk. Sjekk seilingsbestemmelsene for regler om elektroniske hjelpemidler.</p>
+      <p id="version" class="muted"></p>
+    </section>
+  </main>
+
+  <nav>
+    <button data-go="seil" class="on">Seilas</button>
+    <button data-go="start">Start</button>
+    <button data-go="bane">Bane</button>
+    <button data-go="vind">Vind</button>
+    <button data-go="mer">Mer</button>
+  </nav>
+
+  <dialog id="pointMenu">
+    <form method="dialog">
+      <b>Sett punkt her</b>
+      <button value="runding" class="primary">Rundingsbøye</button>
+      <button value="start">Start</button>
+      <button value="mål">Mål</button>
+      <button value="pin">Startlinje: pinne</button>
+      <button value="boatEnd">Startlinje: startbåt</button>
+      <button value="boat">Flytt båten hit</button>
+      <button value="">Avbryt</button>
+    </form>
+  </dialog>
+
+  <script src="vendor/leaflet.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

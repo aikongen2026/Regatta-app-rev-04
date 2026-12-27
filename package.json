@@ -1,16 +1,11 @@
 {
-  "name": "regatta-route-api",
-  "version": "35.0.0",
+  "name": "regatta-app",
+  "version": "36.1.0",
   "private": true,
+  "type": "module",
   "scripts": {
-    "test": "npm run test:syntax && node tests/navigation.test.js && node tests/route-api.test.mjs",
-    "test:syntax": "node --check app.js && node --check sw.js && node --check server/route-api.mjs",
-    "test:navigation": "node tests/navigation.test.js",
-    "test:route-api": "node tests/route-api.test.mjs",
-    "route-api": "node server/route-api.mjs",
-    "start": "node server/route-api.mjs"
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs"
   },
-  "engines": {
-    "node": ">=18"
-  }
+  "engines": { "node": ">=20" }
 }

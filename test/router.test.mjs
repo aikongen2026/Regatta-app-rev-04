@@ -1,0 +1,131 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { route, plan } from '../public/js/router.js';
+import { makeField } from '../public/js/wind.js';
+import { makeLand } from '../public/js/land.js';
+import { polarAt } from '../public/js/polar.js';
+import { destination, distance, angDiff, KN } from '../public/js/geo.js';
+import { onLayline, startInfo, passedMark, windTrend } from '../public/js/tactics.js';
+import { parsePair } from '../public/js/io.js';
+
+const T0 = Date.UTC(2027, 4, 1, 10);
+const START = [59.0, 10.6]; // åpent vann uten landdata i testene
+const steady = (twd, ktn, extra = {}) =>
+  makeField([{ lat: START[0], lon: START[1], series: [{ t: T0, ws: ktn * KN, wd: twd, ...extra }] }]);
+const run = (to, field, opts = {}) => route(START, to, { field, t0: T0, ...opts });
+
+test('polaren treffer sertifikatet', () => {
+  assert.equal(polarAt('orc', 10).speed(90), 6.57);
+  assert.equal(polarAt('orc', 16).speed(135), 7.45);
+  assert.ok(Math.abs(polarAt('orc', 10).beatSpeed - 4.41 / Math.cos((38.8 * Math.PI) / 180)) < 1e-9);
+  assert.equal(polarAt('orc', 10).speed(20), 0);
+});
+
+test('halvvind seiles rett uten manøvre, med riktig ETA', () => {
+  const mark = destination(START, 90, 1852);
+  const r = run(mark, steady(0, 10));
+  assert.ok(r.ok);
+  assert.equal(r.maneuvers.length, 0);
+  assert.ok(Math.abs(r.seconds - 3600 / 6.57) < 8, `${r.seconds}`);
+});
+
+test('kryss: ett slag, ETA som VMG, ingen kurs i no-go', () => {
+  const mark = destination(START, 0, 1852);
+  const r = run(mark, steady(0, 10));
+  assert.equal(r.maneuvers.filter(m => m.type === 'SLÅ').length, 1, JSON.stringify(r.maneuvers));
+  const ideal = 3600 / 4.41;
+  assert.ok(r.seconds > ideal && r.seconds < ideal * 1.04, `${r.seconds} mot ${ideal}`);
+  for (const p of r.points.slice(1)) assert.ok(Math.abs(p.twa) >= 37);
+});
+
+test('plattlens løses med jibb', () => {
+  const r = run(destination(START, 180, 1852), steady(0, 10));
+  assert.equal(r.maneuvers.filter(m => m.type === 'JIBB').length, 1, JSON.stringify(r.maneuvers));
+  assert.ok(r.seconds < (3600 / 4.94) * 1.04);
+});
+
+test('tvunget bord gir riktig halser', () => {
+  const mark = destination(START, 10, 1500);
+  assert.equal(run(mark, steady(0, 10), { firstTack: 1 }).tack, 1);
+  assert.equal(run(mark, steady(0, 10), { firstTack: -1 }).tack, -1);
+});
+
+test('strøm tvers: styrer opp mot strømmen og holder linjen', () => {
+  const mark = destination(START, 90, 1852);
+  const r = run(mark, steady(0, 10, { cs: 1 * KN, cd: 180 }));
+  assert.ok(angDiff(r.heading, 90) < -5, `styrt ${r.heading}`);
+  assert.ok(Math.abs(angDiff(r.cog, 90)) < 2, `over grunn ${r.cog}`);
+});
+
+test('vindskift utnyttes: seiler først på bordet som får løft', () => {
+  // Vinden dreier fra 340 til 020 underveis
+  const field = makeField([{ lat: 59, lon: 10.6, series: [{ t: T0, ws: 10 * KN, wd: 340 }, { t: T0 + 1800e3, ws: 10 * KN, wd: 20 }] }]);
+  const mark = destination(START, 0, 3000);
+  const port = run(mark, field, { firstTack: -1 }), starboard = run(mark, field, { firstTack: 1 });
+  const best = run(mark, field);
+  assert.ok(best.seconds <= Math.min(port.seconds, starboard.seconds) + 5);
+  // Vinden dreier mot høyre: babord halser først (mot høyre side) skal vinne
+  assert.ok(starboard.seconds - port.seconds > 15, `${port.seconds} ${starboard.seconds}`);
+  assert.equal(best.tack, -1);
+});
+
+test('stabil plan beholdes ved små endringer', () => {
+  const mark = destination(START, 0, 1852);
+  const first = run(mark, steady(0, 10));
+  const again = plan(START, mark, { field: steady(1, 10), t0: T0, tack: first.tack }, first);
+  assert.equal(again.tack, first.tack);
+});
+
+const coast = makeLand(JSON.parse(readFileSync(new URL('../public/data/coast.json', import.meta.url), 'utf8')));
+
+test('landdata: kjenner sjø og land ved Hankø', () => {
+  assert.equal(coast.isLand([59.1, 10.6]), false); // ytre Hvaler/fjorden
+  assert.equal(coast.isLand([59.215, 10.79]), true); // på land ved Hankø
+});
+
+test('ruten går aldri over land', () => {
+  const from = [59.2015, 10.7663], to = [59.2300, 10.8200];
+  const field = makeField([{ lat: from[0], lon: from[1], series: [{ t: T0, ws: 5, wd: 200 }] }]);
+  const r = route(from, to, { field, t0: T0, land: coast });
+  if (!r.ok) return; // lukket farvann er et gyldig svar
+  for (let i = 1; i < r.points.length; i++) {
+    const a = r.points[i - 1], b = r.points[i];
+    assert.ok(coast.clear([a.lat, a.lon], [b.lat, b.lon], 0), `strekk ${i} krysser land`);
+  }
+});
+
+test('layline: varsler først når det andre bordet når merket', () => {
+  const sample = { twd: 0, tws: 10, cur: [0, 0] };
+  const mark = destination(START, 0, 1000);
+  // Styrbord halser går mot NV. Babord layline peiler 039 mot merket.
+  assert.equal(onLayline(destination(mark, 210, 700), mark, sample, 'orc', 1), false);
+  assert.equal(onLayline(destination(mark, 225, 700), mark, sample, 'orc', 1), true);
+  assert.equal(onLayline(destination(mark, 135, 700), mark, sample, 'orc', -1), true);
+});
+
+test('startlinje: favorisert ende, avstand og tid', () => {
+  const pin = START, boat = destination(START, 90, 200);
+  const pos = destination(destination(START, 90, 100), 180, 60);
+  const s = startInfo({ pos, pin, boat, twd: 20, sog: 3, cog: 0, course: 0 });
+  assert.equal(s.favoured, 'båt');
+  assert.ok(Math.abs(s.biasDeg - 20) < 1);
+  assert.ok(Math.abs(s.side + 60) < 1 && Math.abs(s.timeToLine - 20) < 1);
+});
+
+test('merkepassering og koordinattolking', () => {
+  const mark = destination(START, 0, 200), state = {};
+  assert.equal(passedMark(START, mark, 40, state), false);
+  assert.equal(passedMark(destination(mark, 90, 60), mark, 40, state), false);
+  assert.equal(passedMark(destination(mark, 90, 100), mark, 40, state), true);
+  assert.deepEqual(parsePair('59,2051 10,7912'), [59.2051, 10.7912]);
+  const dm = parsePair('59 12.306 N 10 47.472 E');
+  assert.ok(distance(dm, [59.2051, 10.7912]) < 2);
+  assert.equal(parsePair('Hankø 2027'), null);
+});
+
+test('vindtrend: dreining mot høyre over nord', () => {
+  const log = Array.from({ length: 61 }, (_, i) => ({ t: T0 + i * 10000, twd: (355 + i / 6) % 360 }));
+  const tr = windTrend(log);
+  assert.ok(Math.abs(tr.slope - 10) < 0.2 && tr.swing < 1, JSON.stringify(tr));
+});
