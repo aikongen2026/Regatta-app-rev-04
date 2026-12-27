@@ -1,15 +1,15 @@
 // Små, raske beregninger som kjører på hver GPS-oppdatering.
 import { angDiff, norm, vec, dirOf, bearing, distance, frame, rad, KN } from './geo.js';
-import { polarAt } from './polar.js';
+import { polarAt, waveFactor } from './polar.js';
 
 /** Kurs og fart over grunn på kryss/lens-bordene, inkludert strøm. */
-export function boards(sample, polar = 'orc', upwind = true) {
+export function boards(sample, polar = 'orc', upwind = true, performance = 1) {
   const p = polarAt(polar, sample.tws);
   const angle = upwind ? p.beat : p.gybe;
   const speed = (upwind ? p.beatSpeed : p.runSpeed) * KN;
   const make = tack => {
     const heading = norm(sample.twd - tack * angle);
-    const u = vec(heading, speed);
+    const u = vec(heading, speed * performance * waveFactor(heading, sample)); // samme fart som ruten
     const x = u[0] + sample.cur[0], y = u[1] + sample.cur[1];
     return { tack, heading, cog: dirOf(x, y), sog: Math.hypot(x, y) };
   };
@@ -20,13 +20,13 @@ export function boards(sample, polar = 'orc', upwind = true) {
  * Laylines: linjene inn mot merket på hvert bord, og om vi er forbi.
  * Returnerer null når merket kan seiles direkte.
  */
-export function laylines(boat, mark, sample, polar, length) {
+export function laylines(boat, mark, sample, polar, performance, length) {
   const brg = bearing(boat, mark);
   const twa = Math.abs(angDiff(brg, sample.twd));
   const p = polarAt(polar, sample.tws);
   const upwind = twa < 90;
   if (upwind ? twa > p.beat + 25 : twa < p.gybe - 25) return null;
-  const b = boards(sample, polar, upwind);
+  const b = boards(sample, polar, upwind, performance);
   const len = length || Math.max(300, distance(boat, mark) * 1.1);
   const F = frame(mark[0], mark[1]);
   const line = board => F.toLL(...vec(norm(board.cog + 180), len));
@@ -37,10 +37,10 @@ export function laylines(boat, mark, sample, polar, length) {
  * Står vi på layline? Slå/jibb nå når det andre bordet når merket.
  * margin = grader ekstra for sikkerhet (overseiling).
  */
-export function onLayline(boat, mark, sample, polar, currentTack, margin = 1) {
+export function onLayline(boat, mark, sample, polar, currentTack, margin = 1, performance = 1) {
   const brg = bearing(boat, mark);
   const upwind = Math.abs(angDiff(brg, sample.twd)) < 90;
-  const b = boards(sample, polar, upwind);
+  const b = boards(sample, polar, upwind, performance);
   const mine = currentTack > 0 ? b.starboard : b.port;
   const other = currentTack > 0 ? b.port : b.starboard;
   const span = angDiff(other.cog, mine.cog);

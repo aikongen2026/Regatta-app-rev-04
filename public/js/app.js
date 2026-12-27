@@ -7,7 +7,7 @@ import { trackRounding } from './rounding.js';
 import { parsePair, parseFile, toGpx } from './io.js';
 import { readCourse } from './coursetext.js';
 
-const VERSION = '36.6.0';
+const VERSION = '36.6.1';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
@@ -134,7 +134,7 @@ function drawRoute() {
   });
   const mark = activeMark(), s = sampleHere();
   if (pos && mark && s) {
-    const lines = laylines(ll(pos), ll(mark), s, settings.polar);
+    const lines = laylines(ll(pos), ll(mark), s, settings.polar, settings.performance / 100);
     if (lines) for (const end of [lines.port, lines.starboard]) L.polyline([ll(mark), end], { color: '#e2e8f0', weight: 1.5, opacity: 0.75, interactive: false }).addTo(routeLayer);
   }
 }
@@ -431,7 +431,7 @@ function renderCommand(s) {
     const p = polarAt(settings.polar, s.tws);
     const upwindBoard = twa < p.beat + 15 && Math.abs(angDiff(bearing(ll(pos), ll(mark)), s.twd)) < 90;
     const downBoard = twa > p.gybe - 20 && Math.abs(angDiff(bearing(ll(pos), ll(mark)), s.twd)) > 90;
-    if ((upwindBoard || downBoard) && onLayline(ll(pos), ll(mark), s, settings.polar, tack, 0)) {
+    if ((upwindBoard || downBoard) && onLayline(ll(pos), ll(mark), s, settings.polar, tack, 0, settings.performance / 100)) {
       const word = upwindBoard ? 'SLÅ' : 'JIBB';
       sayOnce('layline', `${word} nå. Du er på layline.`);
       return command(`${word} NÅ`, `Layline til ${mark.name}`, 'now');

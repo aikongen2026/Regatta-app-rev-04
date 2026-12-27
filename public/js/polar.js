@@ -96,3 +96,10 @@ export function polarAt(mode, tws) {
     target: twa => interp(angles, speeds, clamp(Math.abs(twa), beat, gybe)),
   };
 }
+
+/** Fartstap i motsjø. Felles for rute og laylines. */
+export function waveFactor(heading, s) {
+  if (!s.waveH) return 1;
+  const head = Math.max(0, Math.cos(((s.waveFrom - heading) * Math.PI) / 180));
+  return 1 - Math.min(0.2, s.waveH * 0.07 * head);
+}

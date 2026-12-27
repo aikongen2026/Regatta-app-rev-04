@@ -1,16 +1,11 @@
 // Tidsoptimal ruting: A*-søk over posisjon og tid med polar, strøm, bølger,
 // land og kostnad for slag/jibb. Alle ETA-er kommer fra én og samme integrator.
 import { frame, angDiff, norm, dirOf, vec, rad, clamp, distance, KN } from './geo.js';
-import { polarAt } from './polar.js';
+import { polarAt, waveFactor } from './polar.js';
 import { OPEN_WATER } from './land.js';
 
 export const DEFAULTS = { polar: 'orc', tackPenalty: 12, gybePenalty: 8, margin: 30, performance: 1 };
 
-function waveFactor(heading, s) {
-  if (!s.waveH) return 1;
-  const head = Math.max(0, Math.cos(rad(angDiff(s.waveFrom, heading))));
-  return clamp(1 - Math.min(0.2, s.waveH * 0.07 * head), 0.8, 1);
-}
 
 function context(start, field, opts) {
   const o = { ...DEFAULTS, ...opts };

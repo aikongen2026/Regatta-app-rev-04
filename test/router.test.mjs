@@ -8,7 +8,7 @@ import { makeField } from '../public/js/wind.js';
 import { makeLand } from '../public/js/land.js';
 import { polarAt } from '../public/js/polar.js';
 import { destination, distance, angDiff, KN } from '../public/js/geo.js';
-import { onLayline, startInfo, passedMark, windTrend } from '../public/js/tactics.js';
+import { boards, onLayline, startInfo, passedMark, windTrend } from '../public/js/tactics.js';
 import { parsePair } from '../public/js/io.js';
 import { roundingPoints, trackRounding, arcOf } from '../public/js/rounding.js';
 import { bearing as bearingTo } from '../public/js/geo.js';
@@ -244,4 +244,14 @@ test('henting av nettside slipper ikke inn til interne adresser', async () => {
   for (const ip of ['127.0.0.1', '10.1.2.3', '192.168.1.1', '169.254.169.254', '::1', 'fd00::1', '::ffff:127.0.0.1']) assert.equal(isPublic(ip), false, ip);
   assert.equal(isPublic('93.184.216.34'), true);
   for (const url of ['http://127.0.0.1/', 'http://[::1]/', 'file:///etc/passwd', 'http://localhost/', 'http://2130706433/']) await assert.rejects(pageText(url), url);
+});
+
+test('laylines regner med samme ytelse og sjø som ruten', () => {
+  const s = { twd: 0, tws: 12, cur: [0, 0] };
+  const flat = boards(s, 'orc', true), slow = boards(s, 'orc', true, 0.8), waves = boards({ ...s, waveH: 1.5, waveFrom: 0 }, 'orc', true);
+  assert.ok(Math.abs(slow.port.sog / flat.port.sog - 0.8) < 1e-9);
+  assert.ok(waves.port.sog < flat.port.sog * 0.95);
+  // med strøm endrer lavere fart selve linjen
+  const c = { ...s, cur: [0.5, 0] };
+  assert.ok(Math.abs(boards(c, 'orc', true).port.cog - boards(c, 'orc', true, 0.7).port.cog) > 1);
 });
