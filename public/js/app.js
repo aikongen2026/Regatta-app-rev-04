@@ -6,7 +6,7 @@ import { observedShift } from './shadow.js';
 import { rounded } from './rounding.js';
 import { parsePair, parseList, parseFile, toGpx } from './io.js';
 
-const VERSION = '36.5.1';
+const VERSION = '36.5.2';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };

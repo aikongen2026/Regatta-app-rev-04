@@ -60,4 +60,15 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 .windmark{background:none;color:#fff;text-shadow:0 0 4px #000;font-size:22px;line-height:22px;text-align:center;pointer-events:none}
 .windmark small{display:block;font-size:10px;font-weight:700}
 @media (min-width:900px){#instruments{grid-template-columns:repeat(6,1fr)}#map{height:60vh}}
-@media (orientation:landscape) and (max-height:520px){#instruments{grid-template-columns:repeat(6,1fr)}.tile.big b{font-size:2rem}#map{height:55vh}}
+@media (orientation:landscape) and (max-height:520px){
+  /* Liggende telefon: komprimer toppen så kartet får plass */
+  body{padding-bottom:calc(44px + env(safe-area-inset-bottom))}
+  #command{padding:calc(3px + env(safe-area-inset-top)) 8px 3px;border-bottom-width:2px}
+  #command b{font-size:1.3rem}#command span{font-size:.8rem}
+  #instruments{grid-template-columns:repeat(6,1fr);gap:2px;padding:2px}
+  .tile{padding:2px 6px}.tile label{font-size:.62rem}
+  .tile b,.tile.big b{font-size:clamp(.9rem,2.2vw,1.5rem)}.tile small{font-size:.65rem}
+  #warn{padding:2px 8px;font-size:.75rem}
+  #map{height:calc(100vh - 160px);height:calc(100dvh - 160px);min-height:150px}
+  nav button{padding:11px 2px}
+}
