@@ -111,7 +111,22 @@
       </div>
       <div id="searchResults"></div>
       <h3>Les inn bane</h3>
-      <p class="muted">Lim inn tekst fra seilingsbestemmelsene eller en liste, eller skriv en nettadresse. Teksten må inneholde koordinater.</p>
+      <p class="muted">Lim inn tekst fra seilingsbestemmelsene eller en liste, eller skriv en nettadresse. Tekst og nettsider må inneholde koordinater.</p>
+      <div class="row">
+        <label class="file">Bilde av banekart<input id="imageFile" type="file" accept="image/*"></label>
+        <span class="muted">eller lim inn et skjermbilde med Ctrl+V</span>
+      </div>
+      <div id="imagePanel" hidden>
+        <p id="imageNote" class="note" role="status"></p>
+        <div id="imageWrap"><img id="imageView" alt="Banekartet du har lagt inn"><div id="imageDots"></div></div>
+        <div class="row">
+          <button id="imageRead" hidden>Les automatisk</button>
+          <button id="imageAlign">Juster mot kartet</button>
+          <button id="imageUndo">Fjern siste punkt</button>
+          <button id="imageDone" class="primary">Kontroller banen</button>
+          <button id="imageClose">Lukk bildet</button>
+        </div>
+      </div>
       <div class="row">
         <input id="courseUrl" type="search" inputmode="url" placeholder="https://… (nettside)">
         <button id="readUrl">Hent side</button>

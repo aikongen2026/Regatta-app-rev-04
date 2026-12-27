@@ -21,3 +21,13 @@ npm start      # http://localhost:8787
 
 Kystlinjedata dekker 58.7–59.95 N, 9.6–11.35 Ø. Grunner under 2,5 m kommer fra Kartverkets «Sjøkart - Dybdedata» (`tools/build-depth.mjs`), uten tidevann.
 Appen erstatter ikke sjøkart.
+
+## Banekart fra bilde
+
+Bilder kan legges inn og punktene merkes for hånd uten noe oppsett (Bane → Bilde av banekart, eller Ctrl+V).
+
+Automatisk lesing bruker Claude og koster penger per bilde. Den slås på med to miljøvariabler på serveren (Render → Environment):
+
+- `ANTHROPIC_API_KEY`: API-nøkkel fra https://platform.claude.com
+- `COURSE_CODE`: en kode du velger selv. Appen spør etter den, så andre ikke kan bruke nøkkelen din.
+- `COURSE_DAILY_LIMIT` (valgfri): maks bilder per døgn, standard 30.

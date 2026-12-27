@@ -9,8 +9,9 @@ import { readFile } from 'node:fs/promises';
 import { gzipSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { imageEnabled, readCourseImage } from './courseimage.mjs';
 
-export const VERSION = '36.8.0';
+export const VERSION = '36.9.0';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const UA = process.env.MET_USER_AGENT || `RegattaApp/${VERSION}`;
 const HOURS = 30;
@@ -148,6 +149,17 @@ export function pageText(address, hops = 3) {
   });
 }
 
+/** Leser en JSON-kropp med øvre grense. */
+function readJson(req, limit = 6e6) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', c => { if ((size += c.length) > limit) { reject(Object.assign(new Error('Bildet er for stort'), { status: 413 })); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { reject(Object.assign(new Error('Ugyldig forespørsel'), { status: 400 })); } });
+    req.on('error', reject);
+  });
+}
+
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml' };
 const zipped = new Map();
 
@@ -167,6 +179,15 @@ export function createApp() {
       }
       if (url.pathname === '/api/page') {
         try { return json(200, { ok: true, text: await pageText(url.searchParams.get('url')) }); } catch (err) { return json(502, { ok: false, error: `Får ikke lest siden: ${err.message}` }); }
+      }
+      if (url.pathname === '/api/course-image') {
+        if (req.method !== 'POST') return json(200, { ok: true, enabled: imageEnabled() });
+        try {
+          return json(200, { ok: true, ...(await readCourseImage(await readJson(req))) });
+        } catch (err) {
+          if (!err.status) console.error(err);
+          return json(err.status || 500, { ok: false, error: err.status ? err.message : 'Serverfeil' });
+        }
       }
       if (url.pathname === '/api/forecast') {
         const pts = parsePoints(url.searchParams.get('points'));

@@ -1,5 +1,7 @@
 import { autoLayout, momentOf } from '../public/js/crew.js';
 import { crewPolar, crewMoment, powerOf, REF } from '../public/js/crewpolar.js';
+import { fitImage } from '../public/js/georef.js';
+import { readCourseImage, SCHEMA } from '../courseimage.mjs';
 import { readCourse } from '../public/js/coursetext.js';
 import { isPublic, pageText } from '../server.mjs';
 import test from 'node:test';
@@ -280,4 +282,34 @@ test('mannskap: plassering', () => {
   }
   const full = autoLayout(6, 1, 45, 20, 1).people;
   assert.ok(Math.abs(momentOf(full.map(p => ({ ...p, s: 1 })), 85, 1) - crewMoment({ n: 6, kg: 85, cockpit: 1 })) < 40);
+});
+
+test('bilde legges på kartet fra to punkter, også rotert', () => {
+  const at = fitImage([{ x: 100, y: 500, lat: 59.80, lon: 10.60 }, { x: 900, y: 500, lat: 59.80, lon: 10.70 }]);
+  const [lat, lon] = at(500, 500);
+  assert.ok(Math.abs(lat - 59.80) < 1e-4 && Math.abs(lon - 10.65) < 1e-6);
+  assert.ok(at(500, 100)[0] > 59.81 && Math.abs(at(500, 100)[1] - 10.65) < 1e-6); // opp i bildet er nord
+  const turned = fitImage([{ x: 0, y: 0, lat: 59.80, lon: 10.60 }, { x: 0, y: 800, lat: 59.80, lon: 10.70 }]);
+  assert.ok(Math.abs(turned(0, 400)[1] - 10.65) < 1e-6);
+  assert.equal(fitImage([{ x: 10, y: 10, lat: 59.8, lon: 10.6 }, { x: 15, y: 10, lat: 59.8, lon: 10.7 }]), null);
+});
+
+test('bildelesing krever oppsett, riktig kode og et bilde', async () => {
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]).toString('base64');
+  const ask = async () => ({ marks: [], courses: [], notes: 'ok' });
+  const before = { key: process.env.ANTHROPIC_API_KEY, code: process.env.COURSE_CODE, limit: process.env.COURSE_DAILY_LIMIT };
+  try {
+    delete process.env.ANTHROPIC_API_KEY;
+    await assert.rejects(readCourseImage({ code: 'x', image: jpeg }, ask), { status: 503 });
+    Object.assign(process.env, { ANTHROPIC_API_KEY: 'test-bare-lokalt', COURSE_CODE: 'testkode', COURSE_DAILY_LIMIT: '1' });
+    await assert.rejects(readCourseImage({ code: 'feil', image: jpeg }, ask), { status: 401 });
+    await assert.rejects(readCourseImage({ code: 'testkode', image: 'aGVp' }, ask), { status: 400 });
+    assert.equal((await readCourseImage({ code: 'testkode', image: jpeg }, ask)).notes, 'ok');
+    await assert.rejects(readCourseImage({ code: 'testkode', image: jpeg }, ask), { status: 429 });
+  } finally {
+    for (const [name, value] of [['ANTHROPIC_API_KEY', before.key], ['COURSE_CODE', before.code], ['COURSE_DAILY_LIMIT', before.limit]]) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  }
+  assert.equal(SCHEMA.additionalProperties, false);
 });

@@ -6,10 +6,11 @@ import { observedShift } from './shadow.js';
 import { trackRounding } from './rounding.js';
 import { parsePair, parseFile, toGpx } from './io.js';
 import { readCourse } from './coursetext.js';
+import { setupCourseImage } from './courseimage.js';
 import { autoLayout, momentOf, trimPenalty, beamAt, LIMITS } from './crew.js';
 import { crewPolar, powerOf, BOAT } from './crewpolar.js';
 
-const VERSION = '36.8.0';
+const VERSION = '36.9.0';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
@@ -763,22 +764,28 @@ function showDraft() {
 function pickDraft(i) {
   const course = found.courses[i];
   draft = (course ? course.points : found.marks).map(m => ({ ...m }));
-  $('foundNote').textContent = `Fant ${found.marks.length} punkter og ${found.courses.length} baner. Kontroller mot seilingsbestemmelsene.`
-    + (course?.missing.length ? ` Mangler posisjon for: ${course.missing.join(', ')}.` : '');
+  $('foundNote').textContent = `Fant ${found.marks.length} punkter og ${found.courses.length} ${found.courses.length === 1 ? 'bane' : 'baner'}. Kontroller mot seilingsbestemmelsene.`
+    + (course?.missing.length ? ` Mangler posisjon for: ${course.missing.join(', ')}.` : '') + (found.warning ? ` ${found.warning}` : '');
   showDraft();
   if (draft.length) map.fitBounds(draft.map(ll), { padding: [30, 30] });
 }
 function closeDraft() { found = null; draft = []; foundLayer.clearLayers(); $('found').hidden = true; }
-function readText(text) {
+function showFound(result, warning = '') {
   closeDraft();
-  found = readCourse(text);
-  if (!found.marks.length) return alert('Fant ingen koordinater i teksten.');
+  found = { ...result, warning };
   const select = $('foundCourse');
   select.replaceChildren(...[...found.courses.map((c, i) => [i, c.name]), [-1, 'Alle punktene i rekkefølge']].map(([v, t]) => new Option(t, v)));
   select.hidden = !found.courses.length;
   $('found').hidden = false;
   pickDraft(Number(select.value));
+  $('found').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
+function readText(text) {
+  const result = readCourse(text);
+  if (!result.marks.length) return alert('Fant ingen koordinater i teksten.');
+  showFound(result);
+}
+setupCourseImage({ map, showFound });
 $('foundCourse').onchange = e => pickDraft(Number(e.target.value));
 $('importList').onclick = () => readText($('coordList').value);
 $('readUrl').onclick = async () => {
@@ -795,6 +802,7 @@ $('readUrl').onclick = async () => {
 };
 $('dropFound').onclick = closeDraft;
 $('useFound').onclick = () => {
+  if (found?.warning && !confirm(`${found.warning} Bruke banen likevel?`)) return;
   if (state.marks.length && !confirm('Erstatte banen som ligger inne?')) return;
   setCourse(draft);
   closeDraft();

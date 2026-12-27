@@ -37,6 +37,11 @@ label.check input{width:22px;height:22px}
 #foundList li{display:flex;gap:6px;margin:6px 0}
 #foundList input{flex:1;min-width:0}
 #courseUrl{flex:1;min-width:0}
+#imageWrap{position:relative;display:inline-block;max-width:100%}
+#imageView{display:block;max-width:100%;height:auto;cursor:crosshair}
+#imageDots{position:absolute;inset:0;pointer-events:none}
+#imageDots .dot{position:absolute;transform:translate(-6px,-50%);white-space:nowrap;font-size:12px;font-weight:700;color:#04121f;background:#38bdf8;border-radius:8px;padding:1px 6px}
+#imageDots .dot.ref{background:#f59e0b}
 .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .grid2 input,.grid2 select{width:100%}
 .note{font-size:1.05rem;font-weight:600}
