@@ -7,7 +7,7 @@ import { gzipSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const VERSION = '36.2.1';
+export const VERSION = '36.3.0';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const UA = process.env.MET_USER_AGENT || `RegattaApp/${VERSION}`;
 const HOURS = 30;
@@ -80,6 +80,14 @@ export async function forecastFor(lat, lon) {
   return { lat: Number(lat), lon: Number(lon), source, sea: sea.length > 0, series: mergeSea(wind, sea) };
 }
 
+/** Vinden akkurat nå (MET nowcast, oppdateres ca. hvert 5. minutt). Modell justert med målinger. */
+export async function windNow(lat, lon) {
+  const d = await getJson(`https://api.met.no/weatherapi/nowcast/2.0/complete?lat=${lat}&lon=${lon}`, 60000);
+  const r = d.properties.timeseries[0], x = r.data.instant.details;
+  if (!Number.isFinite(x.wind_speed) || !Number.isFinite(x.wind_from_direction)) throw new Error('mangler vind');
+  return { t: Date.parse(r.time), lat: Number(lat), lon: Number(lon), tws: x.wind_speed, twd: x.wind_from_direction, gust: x.wind_speed_of_gust ?? null };
+}
+
 export function parsePoints(q) {
   const pts = String(q || '').split(';').map(s => s.split(',').map(Number))
     .filter(p => p.length === 2 && p.every(Number.isFinite) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180);
@@ -98,6 +106,11 @@ export function createApp() {
     try {
       const url = new URL(req.url, 'http://x');
       if (url.pathname === '/health') return json(200, { ok: true, version: VERSION });
+      if (url.pathname === '/api/wind') {
+        const [p] = parsePoints(url.searchParams.get('point'));
+        if (!p) return json(400, { ok: false, error: 'point=lat,lon mangler' });
+        try { return json(200, { ok: true, ...(await windNow(...p)) }); } catch { return json(502, { ok: false, error: 'Får ikke hentet nå-vind' }); }
+      }
       if (url.pathname === '/api/forecast') {
         const pts = parsePoints(url.searchParams.get('points'));
         if (!pts.length) return json(400, { ok: false, error: 'points=lat,lon;lat,lon mangler' });

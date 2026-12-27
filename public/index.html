@@ -95,6 +95,9 @@
       <p id="trendText" class="note"></p>
       <svg id="trendChart" viewBox="0 0 320 120"></svg>
       <p class="muted">Måles fra kursen din når du seiler bidevind med GPS på.</p>
+      <h3>Vindkilde</h3>
+      <div class="row"><label>Bruk<select id="windSource"><option value="fetched">Hentet vinddata</option><option value="boat">Måler i båten</option></select></label></div>
+      <p class="muted">Hentet vind oppdateres hvert minutt (MET nå-vind, ikke en måler på stedet). Måler i båten: foreløpig leser du av instrumentet og legger inn tallene under, eller bruker bidevind-knappene.</p>
       <h3>Lær appen vinden</h3>
       <p class="muted">Seil så høyt du kan på bidevind i minst 20 sekunder, og trykk på halsen du er på. Gjør det på begge halser for best treff. Dette slår værvarselet.</p>
       <div class="row">
@@ -106,7 +109,7 @@
         <label>Retning fra °<input id="obsDir" type="number" inputmode="numeric" min="0" max="359"></label>
         <label>Styrke m/s<input id="obsSpd" type="number" inputmode="decimal" min="0" step="0.5"></label>
         <button id="obsSet">Bruk</button>
-        <button id="obsClear">Tilbake til varsel</button>
+        <button id="obsClear">Tilbake til hentet vind</button>
       </div>
       <p id="obsInfo" class="note"></p>
       <h3>Varsel de neste timene</h3>

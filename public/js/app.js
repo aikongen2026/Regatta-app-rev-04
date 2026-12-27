@@ -4,13 +4,13 @@ import { makeField } from './wind.js';
 import { laylines, onLayline, makeShiftTracker, windTrend, windFromCloseHauled, startInfo, passedMark } from './tactics.js';
 import { parsePair, parseList, parseFile, toGpx } from './io.js';
 
-const VERSION = '36.2.1';
+const VERSION = '36.3.0';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
 const save = (key, value) => { try { localStorage.setItem(`${STORE}.${key}`, JSON.stringify(value)); } catch { /* fullt lager */ } };
 
-const settings = { polar: 'orc', performance: 100, tackPenalty: 12, gybePenalty: 8, margin: 30, radius: 40, mapType: 'fishing', voice: true, follow: true, showNext: true, ...load('settings') };
+const settings = { polar: 'orc', performance: 100, tackPenalty: 12, gybePenalty: 8, margin: 30, radius: 40, windSource: 'fetched', mapType: 'fishing', voice: true, follow: true, showNext: true, ...load('settings') };
 const state = {
   marks: [], active: 0, line: { pin: null, boat: null },
   ...load('course'),
@@ -27,7 +27,10 @@ const shifts = makeShiftTracker();
 const saveCourse = () => save('course', { marks: state.marks, active: state.active, line: state.line });
 const ll = p => [p.lat, p.lon];
 const activeMark = () => state.marks[state.active];
-const field = () => makeField(weather?.points, obs);
+let live = null; // nå-vind hentet fra nettet
+// Vinden som korrigerer varselet: hentet nå-vind, eller avlesning fra båtens måler
+const activeObs = () => settings.windSource === 'boat' ? obs : live && Date.now() - live.t < 30 * 60000 ? live : null;
+const field = () => makeField(weather?.points, activeObs());
 const sampleHere = (t = Date.now()) => {
   const f = field(), p = pos || activeMark() || state.marks[0];
   return f && p ? f.sample(p.lat, p.lon, t) : null;
@@ -236,14 +239,14 @@ const courseKey = () => `${state.active}|${state.marks.map(m => `${m.lat},${m.lo
 
 function requestPlan() {
   const mark = activeMark();
-  if (planBusy || !pos || !mark || !(weather?.points?.length || obs?.tws)) return;
+  if (planBusy || !pos || !mark || !(weather?.points?.length || activeObs()?.tws)) return;
   if (!planDirty && Date.now() - lastPlanAt < 8000) return;
   planBusy = true; planDirty = false; lastPlanAt = Date.now(); sentFor = courseKey();
   const next = settings.showNext ? state.marks[state.active + 1] : null;
   sentTack = currentTack();
   worker.postMessage({
     id: ++planId, from: ll(pos), legs: [ll(mark), ...(next ? [ll(next)] : [])],
-    points: weather?.points, obs,
+    points: weather?.points, obs: activeObs(),
     opts: { polar: settings.polar, performance: settings.performance / 100, tackPenalty: settings.tackPenalty, gybePenalty: settings.gybePenalty, margin: settings.margin, tack: sentTack },
     previous: plans[0]?.ok ? plans[0] : null,
   });
@@ -451,8 +454,12 @@ function render() {
   $('iEta').textContent = plan?.ok ? clock(plan.seconds) : '–';
   $('iLeg').textContent = mark ? `${state.active + 1}/${state.marks.length} ${mark.name}` : '';
   $('iWind').textContent = s ? `${(s.tws * KN).toFixed(1)} m/s ${deg(s.twd)}` : '–';
-  const obsAge = obs ? (Date.now() - obs.t) / 60000 : null;
-  $('iWindSrc').textContent = obs && obsAge < 90 ? `Kalibrert ${Math.round(obsAge)} min siden` : s?.gust ? `Varsel · kast ${(s.gust * KN).toFixed(0)}` : s ? 'Varsel' : '';
+  const o = activeObs();
+  const age = o ? Math.max(0, Math.round((Date.now() - o.t) / 60000)) : null;
+  const gust = s?.gust ? ` · kast ${(s.gust * KN).toFixed(0)}` : '';
+  $('iWindSrc').textContent = !s ? '' : settings.windSource === 'boat'
+    ? (o && age < 90 ? `Båtmåler ${age} min siden` : 'Båtmåler: ingen måling')
+    : o ? `Hentet, ${age} min gammel${gust}` : `Varsel${gust}`;
   const cur = s ? Math.hypot(...s.cur) : 0;
   $('iCur').textContent = s ? `${(cur / KN).toFixed(1)} kn` : '–';
   const shift = state.shift;
@@ -611,7 +618,25 @@ $('exportGpx').onclick = () => download('regatta-rute.gpx', toGpx({ marks: state
 $('exportTrack').onclick = () => download(`seilas-${new Date().toISOString().slice(0, 10)}.gpx`, toGpx({ marks: state.marks, track }));
 $('clearTrack').onclick = () => { if (confirm('Slette det seilte sporet?')) { track = []; save('track', track); trackLine.setLatLngs([]); } };
 
+async function refreshLive() {
+  const p = pos || activeMark() || state.marks[0];
+  if (!p) return;
+  try {
+    const data = await (await fetch(`api/wind?point=${p.lat.toFixed(3)},${p.lon.toFixed(3)}`)).json();
+    if (!data.ok) return;
+    live = data;
+    drawWind(); render();
+  } catch { /* uten dekning: siste verdi brukes i inntil 30 min */ }
+}
+
+function useWindSource(source) {
+  settings.windSource = $('windSource').value = source;
+  save('settings', settings);
+  planDirty = true;
+}
+
 function setObservation(twd, tws) {
+  useWindSource('boat');
   const at = pos || activeMark() || state.marks[0] || { lat: map.getCenter().lat, lon: map.getCenter().lng };
   obs = { t: Date.now(), lat: at.lat, lon: at.lon, twd: norm(twd), tws };
   save('obs', obs);
@@ -639,15 +664,16 @@ $('obsSet').onclick = () => {
   if ($('obsDir').value === '') return alert('Legg inn vindretning.');
   setObservation(dir, spd > 0 ? spd / KN : undefined);
 };
-$('obsClear').onclick = () => { obs = null; save('obs', null); planDirty = true; $('obsInfo').textContent = 'Bruker værvarselet.'; drawWind(); render(); };
+$('obsClear').onclick = () => { obs = null; save('obs', null); useWindSource('fetched'); $('obsInfo').textContent = 'Bruker hentet vinddata.'; drawWind(); render(); };
 
-for (const id of ['polar', 'performance', 'tackPenalty', 'gybePenalty', 'margin', 'radius', 'mapType', 'voice', 'follow', 'showNext']) {
+for (const id of ['windSource', 'polar', 'performance', 'tackPenalty', 'gybePenalty', 'margin', 'radius', 'mapType', 'voice', 'follow', 'showNext']) {
   const el = $(id), box = el.type === 'checkbox';
   el[box ? 'checked' : 'value'] = settings[id];
   el.onchange = () => {
     settings[id] = box ? el.checked : el.type === 'number' ? Number(el.value) : el.value;
     save('settings', settings);
-    if (id === 'mapType') setMap(settings.mapType);
+    if (id === 'windSource') { planDirty = true; drawWind(); }
+    else if (id === 'mapType') setMap(settings.mapType);
     else if (!['voice', 'follow', 'radius'].includes(id)) { plans = []; planDirty = true; drawRoute(); }
     render();
   };
@@ -661,6 +687,8 @@ $('demoCourse').onclick = () => {
 
 setInterval(() => { tickTimer(); requestPlan(); render(); renderTrend(); }, 1000);
 setInterval(() => refreshWeather(), 60000);
+refreshLive();
+setInterval(refreshLive, 60000);
 // Vakt mot grunner: se ett minutt fram (minst 150 m) på nåværende kurs
 setInterval(() => {
   if (pos && pos.source !== 'manual') worker.postMessage({ probe: { from: ll(pos), cog: pos.cog, reach: Math.max(150, (pos.sog || 0) * 60) } });
