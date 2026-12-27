@@ -28,9 +28,16 @@
     <div class="tile"><label>Strøm</label><b id="iCur">–</b><small id="iShift"></small></div>
   </div>
   <div id="warn" hidden></div>
-  <div id="map"></div>
-  <dialog id="crewDialog">
-    <form method="dialog">
+  <div id="mapRow">
+    <div id="map"></div>
+    <div id="crewMini" hidden>
+      <button id="crewMiniClose" type="button" aria-label="Lukk miniatyr">✕</button>
+      <button id="crewMiniOpen" type="button" aria-label="Åpne mannskap"><svg id="crewMiniBoat" viewBox="18 0 164 356"></svg></button>
+    </div>
+  </div>
+  <aside id="crewPanel" hidden aria-label="Mannskap og plassering">
+    <div class="crewBody">
+      <div class="crewHead"><b>Mannskap</b><button id="crewClose" type="button" aria-label="Lukk">✕</button></div>
       <div class="row">
         <label>Antall om bord<input id="crew" type="number" inputmode="numeric" min="0" max="10"></label>
         <label>Kg per person<input id="crewKg" type="number" inputmode="numeric" min="40" max="150"></label>
@@ -54,9 +61,8 @@
       <div id="crewResult" class="note"></div>
       <table id="crewTable"></table>
       <p class="muted">Tabellen viser fart mot sertifikatets mannskap. Beregnet fra Lates to ORC-sertifikater (170 og 415 kg) og ORCs formel for mannskapets rettende moment. Over 415 kg er en forlengelse, ikke ORC-tall.</p>
-      <button>Lukk</button>
-    </form>
-  </dialog>
+    </div>
+  </aside>
 
   <main>
     <section data-tab="seil">

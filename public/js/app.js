@@ -10,13 +10,13 @@ import { setupCourseImage } from './courseimage.js';
 import { autoLayout, momentOf, trimPenalty, beamAt, LIMITS } from './crew.js';
 import { crewPolar, powerOf, BOAT } from './crewpolar.js';
 
-const VERSION = '36.10.0';
+const VERSION = '36.11.0';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
 const save = (key, value) => { try { localStorage.setItem(`${STORE}.${key}`, JSON.stringify(value)); } catch { /* fullt lager */ } };
 
-const settings = { polar: 'orc', performance: 100, tackPenalty: 12, gybePenalty: 8, margin: 30, radius: 40, windSource: 'fetched', shadow: true, autoShift: true, mapType: 'fishing', voice: true, follow: true, showNext: true, crew: 0, crewKg: 85, cockpit: 1, crewPos: null, crewRoute: false, ...load('settings') };
+const settings = { polar: 'orc', performance: 100, tackPenalty: 12, gybePenalty: 8, margin: 30, radius: 40, windSource: 'fetched', shadow: true, autoShift: true, mapType: 'fishing', voice: true, follow: true, showNext: true, crew: 0, crewKg: 85, cockpit: 1, crewPos: null, crewRoute: false, crewOpen: false, crewMini: false, ...load('settings') };
 const state = {
   marks: [], active: 0, line: { pin: null, boat: null },
   ...load('course'),
@@ -145,8 +145,62 @@ function polarSpec() {
 
 const pct = v => `${v >= 0.0005 ? '+' : ''}${(v * 100).toFixed(1).replace('.', ',')} %`;
 let crewShown = '', crewDrag = null, crewView = null;
+// Tegner båten sett ovenfra. mini = større prikker så de kan leses i miniatyr.
+function crewSvg(people, starboard, cockpit, mini) {
+  const sign = starboard ? 1 : -1, unit = 74 / BOAT.halfBeam, r = mini ? 17 : 11, placed = [];
+  const dots = people.map((p, i) => {
+    let y = 20 + p.y * 320;
+    const x = 100 + p.s * sign * Math.max(0, beamAt(p.y) * unit - r) * (i <= cockpit ? 0.75 : 1);
+    // i miniatyren flyttes figurer fra hverandre så numrene kan leses
+    if (mini) { while (placed.some(q => Math.abs(q.x - x) < 2 * r && Math.abs(q.y - y) < 2 * r)) y -= 3; placed.push({ x, y }); }
+    return `<g data-i="${i}" style="cursor:grab"><circle cx="${x.toFixed(0)}" cy="${y.toFixed(0)}" r="${r}" fill="${i ? (i <= cockpit ? '#a3e635' : '#38bdf8') : '#f59e0b'}"/><text x="${x.toFixed(0)}" y="${(y + r * 0.36).toFixed(0)}" text-anchor="middle" font-size="${mini ? 18 : 11}" fill="#04121f">${i + 1}</text></g>`;
+  }).join('');
+  return `<path d="M100 8 C150 70 176 150 174 225 L160 348 L40 348 L26 225 C24 150 50 70 100 8Z" fill="#10263d" stroke="#94a3b8" stroke-width="${mini ? 5 : 2}"/>
+    <circle cx="100" cy="150" r="4" fill="#e2e8f0"/>
+    <text x="${starboard ? (mini ? 180 : 196) : (mini ? 20 : 4)}" y="${mini ? 40 : 30}" text-anchor="${starboard ? 'end' : 'start'}" font-size="${mini ? 34 : 12}" fill="#e2e8f0">${mini ? '' : 'Vind '}${starboard ? '↙' : '↘'}</text>${dots}`;
+}
+
+// Miniatyren viser alltid forholdene akkurat nå
+let miniShown = '';
+function drawMini() {
+  if ($('crewMini').hidden) return;
+  const s = sampleHere(), moving = pos?.cog != null && pos.sog > 0.5 && s;
+  const fromWind = moving ? norm(s.twd - pos.cog) : 45;
+  const twa = Math.round(fromWind > 180 ? 360 - fromWind : fromWind), tws = s?.tws ?? 10;
+  const n = Math.min(10, settings.crew || 5), cockpit = Number(settings.cockpit);
+  const people = settings.crewPos?.people.length === n ? settings.crewPos.people : autoLayout(n, cockpit, twa, tws, powerOf(tws, Math.max(30, twa))).people;
+  const svg = crewSvg(people, fromWind <= 180, cockpit, true);
+  if (svg !== miniShown) $('crewMiniBoat').innerHTML = miniShown = svg;
+}
+
+// Panel (PC: fast på høyre side) og miniatyr (ved siden av kartet). Etter slag vises miniatyren i 5 sekunder.
+const wideScreen = matchMedia('(min-width:900px) and (min-height:521px)');
+let panelOpen = wideScreen.matches && settings.crewOpen, miniPinned = !wideScreen.matches && settings.crewMini, flashTimer = null;
+function showCrew() {
+  $('crewPanel').hidden = !panelOpen;
+  $('crewMini').hidden = panelOpen || !(miniPinned || flashTimer);
+  $('crewMini').classList.toggle('flash', !!flashTimer);
+  document.body.classList.toggle('crew-open', panelOpen);
+  crewShown = ''; drawCrew();
+  map.invalidateSize({ pan: false });
+}
+function setCrewView(open, pinned) {
+  panelOpen = open; miniPinned = pinned;
+  clearTimeout(flashTimer); flashTimer = null;
+  if (wideScreen.matches) settings.crewOpen = open; else settings.crewMini = pinned;
+  save('settings', settings);
+  showCrew();
+}
+function flashCrew() {
+  if (panelOpen) return;
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => { flashTimer = null; showCrew(); }, 5000);
+  showCrew();
+}
+
 function drawCrew() {
-  if (!$('crewDialog').open) return;
+  drawMini();
+  if ($('crewPanel').hidden) return;
   const s = sampleHere(), view = $('crewView').value, wind = $('crewWind').value;
   const moving = pos?.cog != null && pos.sog > 0.5 && s;
   const fromWind = moving ? norm(s.twd - pos.cog) : 45; // 0-180: vinden fra styrbord
@@ -171,14 +225,7 @@ function drawCrew() {
   const people = manual || auto.people;
   crewView = { people: people.map(p => ({ ...p })), auto: auto.people, starboard, kg };
 
-  const sign = starboard ? 1 : -1, unit = 74 / BOAT.halfBeam;
-  const dots = people.map((p, i) => {
-    const y = 20 + p.y * 320, x = 100 + p.s * sign * Math.max(0, beamAt(p.y) * unit - 11) * (i <= cockpit ? 0.75 : 1);
-    return `<g data-i="${i}" style="cursor:grab"><title></title><circle cx="${x.toFixed(0)}" cy="${y.toFixed(0)}" r="11" fill="${i ? (i <= cockpit ? '#a3e635' : '#38bdf8') : '#f59e0b'}"/><text x="${x.toFixed(0)}" y="${(y + 4).toFixed(0)}" text-anchor="middle" font-size="11" fill="#04121f">${i + 1}</text></g>`;
-  }).join('');
-  $('crewBoat').innerHTML = `<path d="M100 8 C150 70 176 150 174 225 L160 348 L40 348 L26 225 C24 150 50 70 100 8Z" fill="#10263d" stroke="#94a3b8" stroke-width="2"/>
-    <circle cx="100" cy="150" r="4" fill="#e2e8f0"/>
-    <text x="${starboard ? 196 : 4}" y="30" text-anchor="${starboard ? 'end' : 'start'}" font-size="12" fill="#e2e8f0">Vind ${starboard ? '↙' : '↘'}</text>${dots}`;
+  $('crewBoat').innerHTML = crewSvg(people, starboard, cockpit, false);
   $('crewRoles').textContent = people.map((p, i) => `${i + 1} ${p.role}`).join(' · ');
   $('crewText').textContent = `${moving || view !== 'now' ? '' : 'Eksempel (ingen GPS-fart). '}${manual ? 'Manuell plassering. ' : ''}${auto.text}`;
 
@@ -236,11 +283,21 @@ crewControl.onAdd = () => {
   const b = L.DomUtil.create('button', 'crewButton');
   b.type = 'button'; b.textContent = '👥'; b.title = 'Mannskap og plassering';
   L.DomEvent.disableClickPropagation(b);
-  b.onclick = () => { $('crewDialog').showModal(); crewShown = ''; drawCrew(); };
+  // PC: åpne/lukk sidepanelet. Telefon: vis/skjul miniatyren (panelet direkte til antallet er satt).
+  b.onclick = () => {
+    if (panelOpen) setCrewView(false, miniPinned);
+    else if (wideScreen.matches || !(settings.crew > 0)) setCrewView(true, miniPinned);
+    else setCrewView(false, !miniPinned);
+  };
   return b;
 };
 crewControl.addTo(map);
 for (const id of ['crewView', 'crewWind', 'crewTack']) $(id).onchange = drawCrew;
+$('crewClose').onclick = () => setCrewView(false, miniPinned);
+$('crewMiniOpen').onclick = () => setCrewView(true, miniPinned);
+$('crewMiniClose').onclick = () => setCrewView(false, false);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && panelOpen && !document.querySelector('dialog[open]')) setCrewView(false, miniPinned); });
+wideScreen.addEventListener('change', () => { panelOpen = wideScreen.matches && settings.crewOpen; miniPinned = !wideScreen.matches && settings.crewMini; showCrew(); });
 
 function drawRoute() {
   routeLayer.clearLayers();
@@ -412,7 +469,10 @@ function onPosition(next) {
     trackLine.setLatLngs(track.map(ll));
   }
   const s = sampleHere(), tack = currentTack(s);
-  if (tack && tack !== lastTack) { lastTack = tack; planDirty = true; spoken = {}; } // ny plan straks etter slag
+  if (tack && tack !== lastTack) { // ny plan straks etter slag, og vis hvor mannskapet skal sitte
+    if (lastTack && pos.source !== 'manual' && settings.crew > 0) flashCrew();
+    lastTack = tack; planDirty = true; spoken = {};
+  }
   if (s && tack && Math.abs(angDiff(pos.cog, s.twd)) < 65) state.shift = shifts.add(next.t, pos.cog, tack);
   else state.shift = null;
   if (pos.source !== 'manual' && pos.source !== 'demo') windShift = observedShift(next.t, state.shift, tack) ?? (windShift && next.t - windShift.t < 15 * 60000 ? windShift : null);
@@ -924,3 +984,4 @@ renderForecast();
 refreshWeather();
 render();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+showCrew();
