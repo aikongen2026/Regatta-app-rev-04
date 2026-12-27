@@ -123,6 +123,7 @@ export function makeLand(data, depth = null) {
       let best = Infinity, land = false;
       for (const c of cells(p, p, 600)) {
         for (const id of grid.get(c) || []) {
+          if (id >= coastSegs) continue; // dybdelinjer er ikke kystlinje
           const g = segs[id];
           // Mål litt innenfor endepunktene så hjørner får riktig naboside
           const dx = g[2] - g[0], dy = g[3] - g[1];

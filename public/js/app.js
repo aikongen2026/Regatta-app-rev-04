@@ -4,7 +4,7 @@ import { makeField } from './wind.js';
 import { laylines, onLayline, makeShiftTracker, windTrend, windFromCloseHauled, startInfo, passedMark } from './tactics.js';
 import { parsePair, parseList, parseFile, toGpx } from './io.js';
 
-const VERSION = '36.2.0';
+const VERSION = '36.2.1';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
@@ -345,24 +345,26 @@ function startDemo() {
   setActive(1);
   onPosition({ lat: start.lat, lon: start.lon, sog: 0, cog: bearing(ll(start), ll(state.marks[1])), t: Date.now(), source: 'demo' });
   $('demo').textContent = 'Stopp simulator';
-  let simTime = Date.now(), routeIdx = 1, routeRef = null;
+  let simTime = Date.now(), idx = 1, followed = null;
   demoTimer = setInterval(() => {
-    const mark = activeMark(), s = sampleHere();
-    if (!mark) return stopDemo();
-    let target = ll(mark);
-    if ($('demoMode').value === 'route' && plans[0]?.ok) {
-      if (routeRef !== plans[0]) { routeRef = plans[0]; routeIdx = 1; }
-      const pts = routeRef.points;
-      while (routeIdx < pts.length - 1 && distance(ll(pos), ll(pts[routeIdx])) < 25) routeIdx++;
-      target = ll(pts[routeIdx]);
+    if (!activeMark()) return stopDemo();
+    // Båten seiler kun langs den anbefalte ruten (kontrollert mot land og grunner),
+    // og venter mens ny rute regnes ut så den starter der båten faktisk er.
+    if (planBusy || planDirty || !plans[0]?.ok) return requestPlan();
+    if (followed !== plans[0]) { followed = plans[0]; idx = 1; }
+    const pts = followed.points;
+    let seconds = Number($('demoRate').value), at = ll(pos), cog = pos.cog, speed = pos.sog;
+    while (seconds > 1e-3 && idx < pts.length) {
+      const target = ll(pts[idx]), left = distance(at, target);
+      if (left < 1) { idx++; continue; }
+      cog = bearing(at, target);
+      speed = Math.max(pts[idx].sog || 0, 1);
+      const step = Math.min(speed * seconds, left);
+      at = step < left ? destination(at, cog, step) : target;
+      seconds -= step / speed;
+      simTime += (step / speed) * 1000;
     }
-    const dt = Number($('demoRate').value);
-    const cog = bearing(ll(pos), target);
-    const speed = s ? Math.max(1, polarAt(settings.polar, s.tws).target(angDiff(cog, s.twd)) * KN) : 2.8;
-    const step = Math.min(speed * dt, distance(ll(pos), target));
-    const [lat, lon] = destination(ll(pos), cog, step);
-    simTime += dt * 1000;
-    onPosition({ lat, lon, sog: speed, cog, t: simTime, source: 'demo' });
+    onPosition({ lat: at[0], lon: at[1], sog: speed, cog, t: simTime, source: 'demo' });
     if (state.active === state.marks.length - 1 && distance(ll(pos), ll(activeMark())) < settings.radius) { stopDemo(); say('Mål'); }
   }, 1000);
 }
