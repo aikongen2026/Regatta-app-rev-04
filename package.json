@@ -1,6 +1,6 @@
 {
   "name": "regatta-app",
-  "version": "36.3.0",
+  "version": "36.4.0",
   "private": true,
   "type": "module",
   "scripts": {

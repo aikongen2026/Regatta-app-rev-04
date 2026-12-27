@@ -8,6 +8,7 @@ import { polarAt } from '../public/js/polar.js';
 import { destination, distance, angDiff, KN } from '../public/js/geo.js';
 import { onLayline, startInfo, passedMark, windTrend } from '../public/js/tactics.js';
 import { parsePair } from '../public/js/io.js';
+import { makeShadow, adjustField, observedShift } from '../public/js/shadow.js';
 
 const T0 = Date.UTC(2027, 4, 1, 10);
 const START = [59.0, 10.6]; // åpent vann uten landdata i testene
@@ -162,4 +163,24 @@ test('dybder: kartdataene dekker Hankø', () => {
   let shallow = 0;
   for (let i = 0; i < 40; i++) for (let j = 0; j < 40; j++) if (chart.isShallow([59.17 + i * 0.001, 10.73 + j * 0.002])) shallow++;
   assert.ok(shallow > 30 && shallow < 1200, `${shallow}`);
+});
+
+test('vindskygge: svakere vind i le av land, full vind på lo side', () => {
+  const j = f => JSON.parse(readFileSync(new URL('../public/data/' + f, import.meta.url)));
+  const shadow = makeShadow(makeLand(j('coast.json'), j('depth.json')));
+  assert.equal(shadow([59.19, 10.745], 237), 1); // åpent vann
+  const land = { covers: () => true, clear: (p, q) => q[1] >= 10 - 0.002 }; // kyst 114 m mot vest
+  const lee = makeShadow(land)([59, 10], 270);
+  assert.ok(lee < 0.8 && lee >= 0.6, String(lee));
+  assert.equal(makeShadow(land)([59, 10], 90), 1);
+});
+
+test('observert skift dreier vinden og dør ut', () => {
+  assert.equal(observedShift(0, 3, 1), null);
+  assert.equal(observedShift(0, 40, 1), null);
+  assert.deepEqual(observedShift(0, 10, -1), { t: 0, deg: -10 });
+  const base = { sample: () => ({ tws: 5, twd: 200 }) };
+  const f = adjustField(base, { shift: { t: 0, deg: 10 } });
+  assert.equal(f.sample(0, 0, 0).twd, 210);
+  assert.ok(f.sample(0, 0, 30 * 60000).twd < 200.1);
 });

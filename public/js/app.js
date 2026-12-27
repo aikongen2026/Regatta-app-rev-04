@@ -2,15 +2,16 @@ import { distance, bearing, destination, angDiff, norm, frame, vec, KN } from '.
 import { polarAt, POLARS } from './polar.js';
 import { makeField } from './wind.js';
 import { laylines, onLayline, makeShiftTracker, windTrend, windFromCloseHauled, startInfo, passedMark } from './tactics.js';
+import { observedShift } from './shadow.js';
 import { parsePair, parseList, parseFile, toGpx } from './io.js';
 
-const VERSION = '36.3.0';
+const VERSION = '36.4.0';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
 const save = (key, value) => { try { localStorage.setItem(`${STORE}.${key}`, JSON.stringify(value)); } catch { /* fullt lager */ } };
 
-const settings = { polar: 'orc', performance: 100, tackPenalty: 12, gybePenalty: 8, margin: 30, radius: 40, windSource: 'fetched', mapType: 'fishing', voice: true, follow: true, showNext: true, ...load('settings') };
+const settings = { polar: 'orc', performance: 100, tackPenalty: 12, gybePenalty: 8, margin: 30, radius: 40, windSource: 'fetched', shadow: true, autoShift: true, mapType: 'fishing', voice: true, follow: true, showNext: true, ...load('settings') };
 const state = {
   marks: [], active: 0, line: { pin: null, boat: null },
   ...load('course'),
@@ -27,6 +28,7 @@ const shifts = makeShiftTracker();
 const saveCourse = () => save('course', { marks: state.marks, active: state.active, line: state.line });
 const ll = p => [p.lat, p.lon];
 const activeMark = () => state.marks[state.active];
+let windShift = null; // vindskift målt fra egen kurs (kun ekte GPS)
 let live = null; // nå-vind hentet fra nettet
 // Vinden som korrigerer varselet: hentet nå-vind, eller avlesning fra båtens måler
 const activeObs = () => settings.windSource === 'boat' ? obs : live && Date.now() - live.t < 30 * 60000 ? live : null;
@@ -247,7 +249,7 @@ function requestPlan() {
   worker.postMessage({
     id: ++planId, from: ll(pos), legs: [ll(mark), ...(next ? [ll(next)] : [])],
     points: weather?.points, obs: activeObs(),
-    opts: { polar: settings.polar, performance: settings.performance / 100, tackPenalty: settings.tackPenalty, gybePenalty: settings.gybePenalty, margin: settings.margin, tack: sentTack },
+    opts: { polar: settings.polar, performance: settings.performance / 100, tackPenalty: settings.tackPenalty, gybePenalty: settings.gybePenalty, margin: settings.margin, tack: sentTack, shadow: settings.shadow, shift: settings.autoShift ? windShift : null },
     previous: plans[0]?.ok ? plans[0] : null,
   });
 }
@@ -279,6 +281,7 @@ function onPosition(next) {
   if (tack && tack !== lastTack) { lastTack = tack; planDirty = true; spoken = {}; } // ny plan straks etter slag
   if (s && tack && Math.abs(angDiff(pos.cog, s.twd)) < 65) state.shift = shifts.add(next.t, pos.cog, tack);
   else state.shift = null;
+  if (pos.source !== 'manual' && pos.source !== 'demo') windShift = observedShift(next.t, state.shift, tack) ?? (windShift && next.t - windShift.t < 15 * 60000 ? windShift : null);
   // Vindlogg: på bidevind avslører styrt kurs hvor vinden kommer fra
   if (s && tack && pos.sog > 0.8 && pos.source !== 'manual' && Math.abs(angDiff(pos.cog, s.twd)) < 60) {
     windLog.push({ t: next.t, twd: windFromCloseHauled(pos.cog, tack, s.tws, settings.polar, s.cur, pos.sog) });
@@ -666,7 +669,7 @@ $('obsSet').onclick = () => {
 };
 $('obsClear').onclick = () => { obs = null; save('obs', null); useWindSource('fetched'); $('obsInfo').textContent = 'Bruker hentet vinddata.'; drawWind(); render(); };
 
-for (const id of ['windSource', 'polar', 'performance', 'tackPenalty', 'gybePenalty', 'margin', 'radius', 'mapType', 'voice', 'follow', 'showNext']) {
+for (const id of ['windSource', 'polar', 'performance', 'tackPenalty', 'gybePenalty', 'margin', 'radius', 'mapType', 'voice', 'follow', 'showNext', 'shadow', 'autoShift']) {
   const el = $(id), box = el.type === 'checkbox';
   el[box ? 'checked' : 'value'] = settings[id];
   el.onchange = () => {
