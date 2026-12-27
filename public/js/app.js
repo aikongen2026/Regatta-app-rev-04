@@ -4,7 +4,7 @@ import { makeField } from './wind.js';
 import { laylines, onLayline, makeShiftTracker, windTrend, windFromCloseHauled, startInfo, passedMark } from './tactics.js';
 import { parsePair, parseList, parseFile, toGpx } from './io.js';
 
-const VERSION = '36.1.0';
+const VERSION = '36.2.0';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
@@ -211,9 +211,15 @@ function renderForecast() {
 // ---------------------------------------------------------------- ruting
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
 let landInfo = null, sentFor = '', sentTack = 0, planTack = 0, lastTack = 0;
+let shoal = { here: false, distance: null };
 worker.onmessage = ({ data }) => {
+  if (data.probe) {
+    shoal = data.probe;
+    if (shoal.distance != null) sayOnce('shoal', 'Grunt forut');
+    return;
+  }
   planBusy = false;
-  if (data.id !== planId || data.key !== undefined) return;
+  if (data.id !== planId) return;
   if (sentFor !== courseKey()) { planDirty = true; return; }
   if (data.error) { plans = [{ ok: false, reason: data.error }]; }
   else {
@@ -460,6 +466,10 @@ function render() {
   $('planInfo').textContent = plan?.ok ? `${meters(plan.meters)} å seile · ${plan.maneuvers.filter(m => m.type === 'SLÅ' || m.type === 'JIBB').length} slag/jibb · ${plan.kept ? 'planen beholdt' : 'ny plan'} · ${POLARS[settings.polar].label}` : '';
 
   const warnings = [];
+  if (pos?.sog > 0.8 && shoal.distance != null) warnings.push(`⚠ GRUNT FORUT: ca. ${shoal.distance} m`);
+  if (shoal.here) warnings.push('⚠ Kartet viser grunnere enn 2,5 m her');
+  if (plan?.shallow) warnings.push('⚠ Fant ingen rute med 2,5 m dybde. Ruten tar ikke hensyn til grunner – sjekk kartet');
+  if (landInfo && !landInfo.depth) warnings.push('Dybdedata mangler: ruten tar ikke hensyn til grunner');
   if (weatherError) warnings.push(weatherError);
   if (weather && Date.now() - weather.t > 45 * 60000) warnings.push(`Værvarselet er ${Math.round((Date.now() - weather.t) / 60000)} min gammelt`);
   if (pos?.source === 'gps' && Date.now() - pos.t > 10000) warnings.push('GPS har ikke oppdatert på over 10 sekunder');
@@ -649,9 +659,14 @@ $('demoCourse').onclick = () => {
 
 setInterval(() => { tickTimer(); requestPlan(); render(); renderTrend(); }, 1000);
 setInterval(() => refreshWeather(), 60000);
+// Vakt mot grunner: se ett minutt fram (minst 150 m) på nåværende kurs
+setInterval(() => {
+  if (pos && pos.source !== 'manual') worker.postMessage({ probe: { from: ll(pos), cog: pos.cog, reach: Math.max(150, (pos.sog || 0) * 60) } });
+  else shoal = { here: false, distance: null };
+}, 2000);
 
 setMap(settings.mapType);
-$('version').textContent = `Versjon ${VERSION}. Polar: ORC 2026, Late NOR 6263. Kystlinje © OpenStreetMap. Vær © MET Norway.`;
+$('version').textContent = `Versjon ${VERSION}. Polar: ORC 2026, Late NOR 6263. Kystlinje © OpenStreetMap. Dybder © Kartverket. Vær © MET Norway.`;
 trackLine.setLatLngs(track.map(ll));
 drawCourse();
 if (state.marks.length) map.fitBounds(state.marks.map(ll), { padding: [30, 30] });

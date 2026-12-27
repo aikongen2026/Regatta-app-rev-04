@@ -2,10 +2,29 @@
 import { plan } from './router.js';
 import { makeField } from './wind.js';
 import { makeLand, OPEN_WATER } from './land.js';
+import { destination } from './geo.js';
 
-const landReady = fetch('../data/coast.json').then(r => r.json()).then(makeLand).catch(() => OPEN_WATER);
+const json = url => fetch(url).then(r => r.json());
+const landReady = Promise.all([json('../data/coast.json'), json('../data/depth.json').catch(() => null)])
+  .then(([coast, depth]) => makeLand(coast, depth)).catch(() => OPEN_WATER);
+
+/** Hvor langt er det til land eller grunt vann rett forut? */
+function ahead(land, from, cog, reach) {
+  for (let d = 30; d <= reach; d += 30) {
+    if (!land.clear(from, destination(from, cog, d))) return d;
+  }
+  return null;
+}
 
 self.onmessage = async ({ data }) => {
+  if (data.probe) {
+    const land = await landReady;
+    const { from, cog, reach } = data.probe;
+    // Ligger vi allerede på grunt, gir avstanden forut ingen mening
+    const here = land.covers(from) && land.isShallow(from);
+    self.postMessage({ probe: { here, distance: here ? null : ahead(land, from, cog, reach) } });
+    return;
+  }
   const { id, from, legs, points, obs, opts, previous } = data;
   try {
     const land = await landReady;
@@ -20,7 +39,7 @@ self.onmessage = async ({ data }) => {
       if (!r.ok) break;
       at = legs[i]; t0 = r.points[r.points.length - 1].t; tack = r.tack;
     }
-    const landInfo = { covered: land.covers(from), onLand: land.covers(from) && land.isLand(from) };
+    const landInfo = { covered: land.covers(from), depth: land.hasDepth, onLand: land.covers(from) && land.isLand(from) };
     self.postMessage({ id, results, land: landInfo });
   } catch (err) {
     self.postMessage({ id, error: err.message });

@@ -54,7 +54,7 @@ function context(start, field, opts) {
     return res && Math.abs(angDiff(cog, dirOf(res.x, res.y))) < 3 ? res : null;
   }
 
-  const clear = (a, b, near) => land.clear(F.toLL(a[0], a[1]), F.toLL(b[0], b[1]), o.margin, near);
+  const clear = (a, b, near) => land.clear(F.toLL(a[0], a[1]), F.toLL(b[0], b[1]), o.margin, near, o.shallowOk);
 
   return { o, F, sample, velocity, courseToSteer, clear };
 }
@@ -133,16 +133,17 @@ class Heap {
   }
 }
 
-function search(ctx, start, target, t0, tack0, firstTack) {
+function search(ctx, start, target, t0, tack0, firstTack, fine = false) {
   const near = [ctx.F.toLL(start[0], start[1]), ctx.F.toLL(target[0], target[1])];
   const dist = Math.hypot(target[0] - start[0], target[1] - start[1]);
   const s0 = ctx.sample(start[0], start[1], t0);
   const typical = Math.max(0.6, s0.polar.beatSpeed * KN * 0.8);
   const vmax = Math.max(s0.polar.target(100), s0.polar.target(130), 1) * KN * 1.25 + Math.hypot(...s0.cur);
-  const dt = clamp(dist / typical / 30, 8, 600);
+  // fine = tett søk for trange skjærgårdsløp
+  const dt = fine ? clamp(dist / typical / 120, 8, 45) : clamp(dist / typical / 30, 8, 600);
   const cell = Math.max(8, typical * dt * 0.45);
   const step = Math.max(10, dt);
-  const maxNodes = ctx.o.maxNodes || 9000;
+  const maxNodes = ctx.o.maxNodes || (fine ? 60000 : 9000);
 
   let best = null;
   const allowed = tack => !firstTack || tack === firstTack;
@@ -266,15 +267,15 @@ export function route(from, to, opts) {
   const t0 = opts.t0 ?? Date.now();
   const a = ctx.F.toXY(from[0], from[1]), b = ctx.F.toXY(to[0], to[1]);
   if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 3) return { ok: false, reason: 'Du er ved merket' };
-  let path = search(ctx, a, b, t0, opts.tack || 0, opts.firstTack || 0);
-  let reducedMargin = false;
-  if (!path && ctx.o.margin > 0) {
-    ctx.o.margin = 0;
-    path = search(ctx, a, b, t0, opts.tack || 0, opts.firstTack || 0);
-    reducedMargin = !!path;
-  }
+  const run = fine => search(ctx, a, b, t0, opts.tack || 0, opts.firstTack || 0, fine);
+  const margin = ctx.o.margin;
+  let path = run(false), hard = false, reducedMargin = false, shallow = false;
+  // Slakk aldri på dybden før et tett søk har fått prøve
+  if (!path) { hard = true; path = run(true); }
+  if (!path && margin > 0) { ctx.o.margin = 0; path = run(true); reducedMargin = !!path; }
+  if (!path && !ctx.o.shallowOk) { ctx.o.shallowOk = true; path = run(false); shallow = !!path; }
   if (!path) return { ok: false, reason: 'Fant ingen seilbar rute (land i veien eller for lite vind)' };
-  return { ...describe(ctx, path, t0), reducedMargin };
+  return { ...describe(ctx, path, t0), reducedMargin, shallow, hard };
 }
 
 /** Regn ut tiden på en tidligere plan på nytt med ferskt vær, fra ny posisjon. */
@@ -312,7 +313,7 @@ export function plan(from, to, opts, previous = null) {
     const old = rest.length ? evaluate(from, rest, opts) : null;
     if (old && old.seconds <= fresh.seconds + Math.max(12, fresh.seconds * 0.015)) chosen = { ...old, kept: true };
   }
-  if (opts.compareTacks) {
+  if (opts.compareTacks && !fresh.hard) {
     const port = route(from, to, { ...opts, firstTack: -1 });
     const starboard = route(from, to, { ...opts, firstTack: 1 });
     chosen.tacks = { port: port.ok ? port.seconds : null, starboard: starboard.ok ? starboard.seconds : null };

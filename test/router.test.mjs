@@ -129,3 +129,37 @@ test('vindtrend: dreining mot høyre over nord', () => {
   const tr = windTrend(log);
   assert.ok(Math.abs(tr.slope - 10) < 0.2 && tr.swing < 1, JSON.stringify(tr));
 });
+
+const chart = makeLand(
+  JSON.parse(readFileSync(new URL('../public/data/coast.json', import.meta.url), 'utf8')),
+  JSON.parse(readFileSync(new URL('../public/data/depth.json', import.meta.url), 'utf8')),
+);
+
+test('dybder: ruten går utenom grunt vann', () => {
+  // Kunstig grunne på tvers av kursen
+  const at = (brg, m) => destination(START, brg, m).map(v => Math.round(v * 1e5));
+  const corner = [destination(destination(START, 90, 900), 0, 250), destination(destination(START, 90, 1100), 0, 250),
+    destination(destination(START, 90, 1100), 180, 250), destination(destination(START, 90, 900), 180, 250)];
+  let pa = 0, po = 0;
+  const ring = [...corner, corner[0]].flatMap(([la, lo]) => {
+    const a = Math.round(la * 1e5), o = Math.round(lo * 1e5), d = [a - pa, o - po];
+    pa = a; po = o;
+    return d;
+  });
+  const reef = makeLand({ bbox: [58.9, 10.4, 59.1, 10.8], scale: 1e5, lines: [] }, { lines: [ring], points: [] });
+  assert.equal(reef.isShallow(destination(START, 90, 1000)), true);
+  assert.equal(reef.isShallow(START), false);
+  const r = run(destination(START, 90, 2000), steady(0, 10), { land: reef });
+  assert.ok(r.ok && !r.shallow);
+  for (let i = 1; i < r.points.length; i++) {
+    const a = r.points[i - 1], b = r.points[i];
+    assert.ok(reef.clear([a.lat, a.lon], [b.lat, b.lon]), 'krysser grunnen');
+  }
+});
+
+test('dybder: kartdataene dekker Hankø', () => {
+  assert.equal(chart.hasDepth, true);
+  let shallow = 0;
+  for (let i = 0; i < 40; i++) for (let j = 0; j < 40; j++) if (chart.isShallow([59.17 + i * 0.001, 10.73 + j * 0.002])) shallow++;
+  assert.ok(shallow > 30 && shallow < 1200, `${shallow}`);
+});
