@@ -4,7 +4,7 @@ import { makeField } from './wind.js';
 import { makeLand, OPEN_WATER } from './land.js';
 import { destination, distance } from './geo.js';
 import { makeShadow, adjustField } from './shadow.js';
-import { roundingPoints, remainingPoints, appendRounding } from './rounding.js';
+import { roundingPoints, appendRounding } from './rounding.js';
 
 const json = url => fetch(url).then(r => r.json());
 const landReady = Promise.all([json('../data/coast.json'), json('../data/depth.json').catch(() => null)])
@@ -42,8 +42,7 @@ self.onmessage = async ({ data }) => {
       const base = { ...opts, field, land, t0, tack, compareTacks: i === 0 };
       // Skal merket rundes, seiler vi til første rundingspunkt og så rundt bøyen
       const rd = rounds[i];
-      let arc = rd ? roundingPoints(rd.prev, legs[i], rd.next, rd.side) : [];
-      if (rd && i === 0) arc = remainingPoints(arc, legs[i], rd.side, at);
+      const arc = rd ? roundingPoints(rd.prev, legs[i], rd.next, rd.side, i === 0 ? rd.done : undefined) : [];
       const target = arc.length ? arc[0] : legs[i];
       const before = i === 0 && previous ? { ...previous, points: previous.points.filter(p => !p.arc) } : null;
       let r = plan(at, target, base, before);

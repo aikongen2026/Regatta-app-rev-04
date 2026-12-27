@@ -8,7 +8,8 @@ import { polarAt } from '../public/js/polar.js';
 import { destination, distance, angDiff, KN } from '../public/js/geo.js';
 import { onLayline, startInfo, passedMark, windTrend } from '../public/js/tactics.js';
 import { parsePair } from '../public/js/io.js';
-import { roundingPoints, rounded, remainingPoints } from '../public/js/rounding.js';
+import { roundingPoints, trackRounding, arcOf } from '../public/js/rounding.js';
+import { bearing as bearingTo } from '../public/js/geo.js';
 import { makeShadow, adjustField, observedShift } from '../public/js/shadow.js';
 
 const T0 = Date.UTC(2027, 4, 1, 10);
@@ -186,23 +187,31 @@ test('observert skift dreier vinden og dør ut', () => {
   assert.ok(f.sample(0, 0, 30 * 60000).twd < 200.1);
 });
 
-test('runding går på riktig side og merket regnes rundet først da', () => {
-  const mark = [59.2, 10.7], south = destination(mark, 180, 500), west = destination(mark, 270, 500);
-  // Kommer fra sør, skal videre vestover: babord runding går øst og nord for bøyen
-  const pts = roundingPoints(south, mark, west, 'port');
-  assert.ok(pts[0][1] > mark[1] && pts.at(-1)[0] > mark[0], JSON.stringify(pts));
-  let hit = false;
-  for (let i = 1; i < pts.length; i++) hit ||= rounded(pts[i - 1], pts[i], south, mark, west, 'port');
-  assert.ok(hit, 'riktig vei rundt skal telle');
-  // Snarveien på innsiden teller ikke
-  assert.ok(!rounded(destination(mark, 180, 30), destination(mark, 270, 30), south, mark, west, 'port'));
-  assert.ok(remainingPoints(pts, mark, 'port', pts[1]).length < pts.length);
+test('runding går rundt bøyen på valgt side, uansett hvilken vei banen svinger', () => {
+  const mark = [59.2, 10.7];
+  for (const inn of [0, 70, 180, 250]) for (const ut of [20, 60, 90, 150, 180, 210, 300]) for (const side of ['port', 'starboard']) {
+    const prev = destination(mark, inn + 180, 500), next = destination(mark, inn + ut, 500);
+    const { s, sweep } = arcOf(prev, mark, next, side);
+    const pts = roundingPoints(prev, mark, next, side);
+    // Seil: inn mot første punkt, så buen
+    const way = [destination(pts[0], inn + 180, 150), destination(pts[0], inn + 180, 60), ...pts];
+    const state = {};
+    const hit = way.findIndex(p => trackRounding(state, p, prev, mark, next, side));
+    const id = `inn ${inn} ut ${ut} ${side}`;
+    assert.ok(hit >= 0, id);
+    assert.ok(state.done >= sweep / 2, id);
+    // Alle punktene i buen går samme vei rundt
+    for (let i = 1; i < pts.length; i++) assert.ok(angDiff(bearingTo(mark, pts[i]), bearingTo(mark, pts[i - 1])) * s > 0, id);
+    // Motsatt side teller ikke
+    const feil = {}, other = side === 'port' ? 'starboard' : 'port';
+    const wrong = roundingPoints(prev, mark, next, other);
+    if (sweep > 100 && sweep < 260) assert.ok(![destination(wrong[0], inn + 180, 60), ...wrong].some(p => trackRounding(feil, p, prev, mark, next, side)), id + ' feil side');
+  }
 });
 
-test('passering uten sving: ruten går forbi porten, ikke bare til den', () => {
-  const mark = [59.2, 10.7], from = destination(mark, 45, 500), next = destination(mark, 285, 500);
-  for (const side of ['port', 'starboard']) {
-    const pts = roundingPoints(from, mark, next, side);
-    assert.ok(rounded(pts[0], pts.at(-1), from, mark, next, side), side);
-  }
+test('halvferdig runding: bare punktene foran båten står igjen', () => {
+  const mark = [59.2, 10.7], prev = destination(mark, 180, 500), next = destination(mark, 90, 500);
+  const all = roundingPoints(prev, mark, next, 'port');
+  assert.ok(all.length >= 5); // babord mens banen går til høyre = nesten hel sirkel
+  assert.ok(roundingPoints(prev, mark, next, 'port', 100).length < all.length);
 });

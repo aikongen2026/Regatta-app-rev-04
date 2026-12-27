@@ -3,10 +3,10 @@ import { polarAt, POLARS } from './polar.js';
 import { makeField } from './wind.js';
 import { laylines, onLayline, makeShiftTracker, windTrend, windFromCloseHauled, startInfo } from './tactics.js';
 import { observedShift } from './shadow.js';
-import { rounded } from './rounding.js';
+import { trackRounding } from './rounding.js';
 import { parsePair, parseList, parseFile, toGpx } from './io.js';
 
-const VERSION = '36.5.2';
+const VERSION = '36.5.3';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
@@ -262,7 +262,7 @@ function requestPlan() {
   sentTack = currentTack();
   worker.postMessage({
     id: ++planId, from: ll(pos), legs: [ll(mark), ...(next ? [ll(next)] : [])],
-    rounds: [roundingFor(state.active), ...(next ? [roundingFor(state.active + 1)] : [])],
+    rounds: [roundingFor(state.active) && { ...roundingFor(state.active), done: passState.done }, ...(next ? [roundingFor(state.active + 1)] : [])],
     points: weather?.points, obs: activeObs(),
     opts: { polar: settings.polar, performance: settings.performance / 100, tackPenalty: settings.tackPenalty, gybePenalty: settings.gybePenalty, margin: settings.margin, tack: sentTack, shadow: settings.shadow, shift: settings.autoShift ? windShift : null },
     previous: plans[0]?.ok ? plans[0] : null,
@@ -287,7 +287,7 @@ function onPosition(next) {
   if (icon) icon.style.transform = `rotate(${pos.cog}deg)`;
   if (settings.follow) map.panTo(ll(pos), { animate: false });
   if (pos.source !== 'manual' && (!track.length || next.t - track[track.length - 1].t > 5000)) {
-    track.push({ lat: pos.lat, lon: pos.lon, t: next.t });
+    track.push({ lat: pos.lat, lon: pos.lon, t: next.t, ...(pos.source === 'demo' && { demo: true }) });
     if (track.length > 8000) track.shift();
     save('track', track);
     trackLine.setLatLngs(track.map(ll));
@@ -305,8 +305,8 @@ function onPosition(next) {
 
   // Merkepassering (ikke startmerket, og ikke når båten er satt manuelt)
   const mark = activeMark();
-  if (mark && pos.source !== 'manual' && state.active < state.marks.length - 1 && roundingFor(state.active) && prev
-      && rounded(ll(prev), ll(pos), roundingFor(state.active).prev, ll(mark), roundingFor(state.active).next, roundingFor(state.active).side)) {
+  if (mark && pos.source !== 'manual' && state.active < state.marks.length - 1 && roundingFor(state.active)
+      && trackRounding(passState, ll(pos), roundingFor(state.active).prev, ll(mark), roundingFor(state.active).next, roundingFor(state.active).side)) {
     say(`${mark.name} passert`);
     setActive(state.active + 1);
   }
@@ -364,6 +364,7 @@ function startDemo() {
   stopGps();
   const start = state.marks[0];
   pos = null; recent = []; plans = []; windLog = []; shifts.reset();
+  track = track.filter(p => !p.demo); trackLine.setLatLngs(track.map(ll));
   setActive(1);
   onPosition({ lat: start.lat, lon: start.lon, sog: 0, cog: bearing(ll(start), ll(state.marks[1])), t: Date.now(), source: 'demo' });
   $('demo').textContent = 'Stopp simulator';

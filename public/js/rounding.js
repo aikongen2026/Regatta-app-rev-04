@@ -1,44 +1,40 @@
 // Runding av merker på riktig side. side: 'port' = merket skal ligge på babord.
+// Båten går alltid rundt bøyen med valgt side inn mot merket, også når banen
+// videre går motsatt vei (da blir det en nesten hel sirkel).
 import { bearing, destination, distance, angDiff, norm } from './geo.js';
 
 export const ROUND_R = 20; // m klaring til bøyen i ruten
 
 const turnSign = side => (side === 'starboard' ? 1 : -1); // babord runding = mot klokka
 
-/** Punktene ruten må innom for å gå rundt merket på riktig side. */
-export function roundingPoints(prev, mark, next, side = 'port') {
-  const s = turnSign(side), a = bearing(prev, mark), b = bearing(mark, next);
-  const turn = angDiff(b, a);
-  const at = dir => destination(mark, norm(dir), ROUND_R);
-  // Svinger banen motsatt vei (eller nesten ikke), passerer vi bare på riktig side
-  if (turn * s < 20) {
-    const abeam = a + turn / 2 - s * 90; // to punkter, så båten krysser porten og ikke stopper på den
-    return [at(abeam - s * 35), at(abeam + s * 35)];
-  }
-  const from = a - s * 90, steps = Math.ceil(Math.abs(turn) / 70);
-  return Array.from({ length: steps + 1 }, (_, i) => at(from + (s * Math.abs(turn) * i) / steps));
-}
-
-/** Punktene som fortsatt ligger foran båten når den er i gang med rundingen. */
-export function remainingPoints(points, mark, side, pos) {
-  if (distance(pos, mark) > ROUND_R * 2) return points;
-  const here = bearing(mark, pos), s = turnSign(side);
-  const left = points.filter(p => angDiff(bearing(mark, p), here) * s > 8);
-  return left.length ? left : points.slice(-1);
-}
-
-/** Retningen ut fra merket som båten må krysse for at det skal være rundet. */
-function gate(prev, mark, next, side) {
+/** Buen rundt merket: startvinkel (sett fra merket) og antall grader i rundingsretningen. */
+export function arcOf(prev, mark, next, side = 'port') {
   const s = turnSign(side), a = bearing(prev, mark), turn = angDiff(bearing(mark, next), a);
-  return norm(a + turn / 2 - s * 90);
+  const sweep = norm(turn * s);
+  // Banen går nesten rett fram (eller svinger bare litt motsatt vei): passer på riktig side
+  if (sweep < 20 || sweep > 300) return { s, from: norm(a + turn / 2 - s * 90 - s * 35), sweep: 70 };
+  return { s, from: norm(a - s * 90), sweep };
 }
 
-/** Har båten krysset porten på riktig side mellom forrige og nåværende posisjon? */
-export function rounded(before, now, prev, mark, next, side = 'port', reach = 120) {
-  if (distance(now, mark) > reach) return false;
-  const u = gate(prev, mark, next, side), s = turnSign(side);
-  const d0 = angDiff(bearing(mark, before), u) * s, d1 = angDiff(bearing(mark, now), u) * s;
-  return d0 < 0 && d1 >= 0 && d0 > -120 && d1 < 120;
+/** Punktene ruten må innom. `done` = grader av buen som allerede er seilt. */
+export function roundingPoints(prev, mark, next, side = 'port', done = -Infinity) {
+  const { s, from, sweep } = arcOf(prev, mark, next, side), steps = Math.ceil(sweep / 60);
+  const all = Array.from({ length: steps + 1 }, (_, i) => (sweep * i) / steps);
+  const left = all.filter(deg => deg > done + 8);
+  return (left.length ? left : [sweep]).map(deg => destination(mark, norm(from + s * deg), ROUND_R));
+}
+
+/**
+ * Følg båten rundt merket. `state.done` teller grader seilt i rundingsretningen
+ * (negativt før buen begynner). Gir true når merket er rundet.
+ */
+export function trackRounding(state, pos, prev, mark, next, side = 'port', reach = 120) {
+  if (distance(pos, mark) > reach) { delete state.done; return false; }
+  const { s, from, sweep } = arcOf(prev, mark, next, side), here = bearing(mark, pos);
+  if (state.done === undefined) state.done = angDiff(here, from) * s;
+  else state.done += angDiff(here, state.last) * s;
+  state.last = here;
+  return state.done >= Math.max(sweep / 2, sweep - 45);
 }
 
 /** Legg rundingen til en ferdig rute (som ender i første rundingspunkt). */
