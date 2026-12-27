@@ -1,8 +1,8 @@
 // Appen skal virke uten dekning: skallet og kystlinjen lagres på telefonen.
-const SHELL = 'regatta-36.6.1';
+const SHELL = 'regatta-36.8.0';
 const TILES = 'regatta-tiles';
 const ASSETS = ['./', 'index.html', 'style.css', 'manifest.webmanifest', 'icon-192.png', 'vendor/leaflet.js', 'vendor/leaflet.css',
-  ...['app', 'worker', 'router', 'polar', 'geo', 'land', 'wind', 'tactics', 'io', 'coursetext', 'shadow', 'rounding'].map(n => `js/${n}.js`), 'data/coast.json', 'data/depth.json'];
+  ...['app', 'worker', 'router', 'polar', 'geo', 'land', 'wind', 'tactics', 'io', 'coursetext', 'crew', 'crewpolar', 'shadow', 'rounding'].map(n => `js/${n}.js`), 'data/coast.json', 'data/depth.json'];
 
 self.addEventListener('install', e => e.waitUntil(caches.open(SHELL).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(

@@ -1,10 +1,10 @@
 // ORC-sertifikat 2026 for Late NOR 6263 (Nessy 94).
 // Standardtabellen er kontrollert mot sertifikat 251240 den 27.12.2026.
-// Double handed og Non-spin er videreført fra v35 (sertifikat 251263 / 251297).
+// Double handed er kontrollert mot sertifikat 251263, Non-spin mot sertifikat-PDF-en (NonSpin/HSF).
 import { clamp } from './geo.js';
 
-const TWS = [4, 6, 8, 10, 12, 14, 16, 20, 24];
-const TWA = [52, 60, 75, 90, 110, 120, 135, 150];
+export const TWS = [4, 6, 8, 10, 12, 14, 16, 20, 24];
+export const TWA = [52, 60, 75, 90, 110, 120, 135, 150];
 
 export const POLARS = {
   orc: {
@@ -73,7 +73,7 @@ function interp(xs, ys, x) {
  * speed(twa) gir 0 innenfor kryssvinkelen og dypere enn jibbevinkelen.
  */
 export function polarAt(mode, tws) {
-  const p = POLARS[mode] || POLARS.orc;
+  const p = typeof mode === 'object' ? mode : POLARS[mode] || POLARS.orc; // objekt = justert polar
   const w = clamp(tws, 0, 24);
   const light = w < 4 ? w / 4 : 1; // under 4 kn: skaler ned lineært
   const beat = interp(TWS, p.beatAngle, w);

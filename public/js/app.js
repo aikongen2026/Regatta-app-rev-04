@@ -6,14 +6,16 @@ import { observedShift } from './shadow.js';
 import { trackRounding } from './rounding.js';
 import { parsePair, parseFile, toGpx } from './io.js';
 import { readCourse } from './coursetext.js';
+import { autoLayout, momentOf, trimPenalty, beamAt, LIMITS } from './crew.js';
+import { crewPolar, powerOf, BOAT } from './crewpolar.js';
 
-const VERSION = '36.6.1';
+const VERSION = '36.8.0';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
 const save = (key, value) => { try { localStorage.setItem(`${STORE}.${key}`, JSON.stringify(value)); } catch { /* fullt lager */ } };
 
-const settings = { polar: 'orc', performance: 100, tackPenalty: 12, gybePenalty: 8, margin: 30, radius: 40, windSource: 'fetched', shadow: true, autoShift: true, mapType: 'fishing', voice: true, follow: true, showNext: true, ...load('settings') };
+const settings = { polar: 'orc', performance: 100, tackPenalty: 12, gybePenalty: 8, margin: 30, radius: 40, windSource: 'fetched', shadow: true, autoShift: true, mapType: 'fishing', voice: true, follow: true, showNext: true, crew: 0, crewKg: 85, cockpit: 1, crewPos: null, crewRoute: false, ...load('settings') };
 const state = {
   marks: [], active: 0, line: { pin: null, boat: null },
   ...load('course'),
@@ -124,6 +126,121 @@ function drawCourse() {
   });
 }
 
+// ---------------------------------------------------------------- mannskap
+// Antall > 0: ORC-polaren justeres med fartsmodellen. Brukes av rute, laylines og måltall.
+function crewCfg(manual = settings.crewRoute) {
+  if (!(settings.crew > 0)) return null;
+  const cfg = { n: Math.min(10, settings.crew), kg: settings.crewKg, cockpit: Number(settings.cockpit) };
+  if (manual && settings.crewPos?.people.length === cfg.n) {
+    cfg.moment = Math.round(momentOf(settings.crewPos.people, cfg.kg, cfg.cockpit));
+    cfg.trim = settings.crewPos.trim;
+  }
+  return cfg;
+}
+function polarSpec() {
+  const cfg = crewCfg();
+  return cfg ? crewPolar(settings.polar, cfg) : settings.polar;
+}
+
+const pct = v => `${v >= 0.0005 ? '+' : ''}${(v * 100).toFixed(1).replace('.', ',')} %`;
+let crewShown = '', crewDrag = null, crewView = null;
+function drawCrew() {
+  if (!$('crewDialog').open) return;
+  const s = sampleHere(), view = $('crewView').value, wind = $('crewWind').value;
+  const moving = pos?.cog != null && pos.sog > 0.5 && s;
+  const fromWind = moving ? norm(s.twd - pos.cog) : 45; // 0-180: vinden fra styrbord
+  const twa = view === 'now' ? Math.round(fromWind > 180 ? 360 - fromWind : fromWind) : Number(view);
+  const tws = wind === 'now' ? Math.round((s?.tws ?? 10) * 2) / 2 : Number(wind) / KN;
+  const starboard = $('crewTack').value === 'now' ? fromWind <= 180 : $('crewTack').value === 'starboard';
+  const mode = settings.polar;
+  const n = Math.min(10, settings.crew || 5), cockpit = Number(settings.cockpit), kg = settings.crewKg;
+  const key = JSON.stringify([twa, tws, starboard, mode, n, cockpit, kg, settings.crew, settings.crewPos, settings.crewRoute]);
+  if (key === crewShown && !crewDrag) return;
+  crewShown = key;
+
+  const a = Math.max(30, twa), up = a < 70, run = a > 135;
+  // VMG-mål på kryss og lens, fart ellers
+  const speed = cfg => {
+    const p = polarAt(cfg ? crewPolar(mode, cfg) : mode, tws);
+    return up ? { v: p.beatSpeed * Math.cos(p.beat * Math.PI / 180), angle: p.beat } : run ? { v: p.runSpeed * -Math.cos(p.gybe * Math.PI / 180), angle: p.gybe } : { v: p.target(a), angle: a };
+  };
+  const mine = speed({ n, kg, cockpit }), cert = speed(null);
+  const auto = autoLayout(n, cockpit, twa, tws, powerOf(tws, a));
+  const manual = settings.crewPos?.people.length === n ? settings.crewPos.people : null;
+  const people = manual || auto.people;
+  crewView = { people: people.map(p => ({ ...p })), auto: auto.people, starboard, kg };
+
+  const sign = starboard ? 1 : -1, unit = 74 / BOAT.halfBeam;
+  const dots = people.map((p, i) => {
+    const y = 20 + p.y * 320, x = 100 + p.s * sign * Math.max(0, beamAt(p.y) * unit - 11) * (i <= cockpit ? 0.75 : 1);
+    return `<g data-i="${i}" style="cursor:grab"><title></title><circle cx="${x.toFixed(0)}" cy="${y.toFixed(0)}" r="11" fill="${i ? (i <= cockpit ? '#a3e635' : '#38bdf8') : '#f59e0b'}"/><text x="${x.toFixed(0)}" y="${(y + 4).toFixed(0)}" text-anchor="middle" font-size="11" fill="#04121f">${i + 1}</text></g>`;
+  }).join('');
+  $('crewBoat').innerHTML = `<path d="M100 8 C150 70 176 150 174 225 L160 348 L40 348 L26 225 C24 150 50 70 100 8Z" fill="#10263d" stroke="#94a3b8" stroke-width="2"/>
+    <circle cx="100" cy="150" r="4" fill="#e2e8f0"/>
+    <text x="${starboard ? 196 : 4}" y="30" text-anchor="${starboard ? 'end' : 'start'}" font-size="12" fill="#e2e8f0">Vind ${starboard ? '↙' : '↘'}</text>${dots}`;
+  $('crewRoles').textContent = people.map((p, i) => `${i + 1} ${p.role}`).join(' · ');
+  $('crewText').textContent = `${moving || view !== 'now' ? '' : 'Eksempel (ingen GPS-fart). '}${manual ? 'Manuell plassering. ' : ''}${auto.text}`;
+
+  const lines = [`${up ? 'Kryss-VMG' : run ? 'Lens-VMG' : 'Målfart'} ${mine.v.toFixed(2)} kn (${pct(mine.v / cert.v - 1)} mot sertifikatmannskapet)`];
+  if (up || run) lines.push(`${up ? 'Kryssvinkel' : 'Jibbevinkel'} ${mine.angle.toFixed(1)}° (sertifikat ${cert.angle.toFixed(1)}°)`);
+  if (manual) {
+    const own = speed({ n, kg, cockpit, moment: momentOf(manual, kg, cockpit), trim: trimPenalty(manual, auto.people, kg) });
+    const advised = speed({ n, kg, cockpit, moment: momentOf(auto.people, kg, cockpit) });
+    lines.push(`Din plassering: ${pct(own.v / advised.v - 1)} mot anbefalt`);
+  }
+  lines.push(n * kg > 415 ? 'Over 415 kg er forlenget utover ORC-tallene.' : 'Regnet mellom ORC-tallene for 170 og 415 kg.');
+  $('crewResult').replaceChildren(...lines.map(t => Object.assign(document.createElement('div'), { textContent: t })));
+
+  const [min, max] = LIMITS[mode] || LIMITS.orc, total = Math.round(n * kg);
+  const aft = Math.min(n, 1 + cockpit);
+  $('crewNote').textContent = settings.crew > 0 ? `${n} personer = ${total} kg · ${aft} i cockpit, ${n - aft} fri vekt. Brukes i rute og laylines.` : 'Antall 0: farten justeres ikke. Skissen viser 5 personer.';
+  $('crewLimit').textContent = !(settings.crew > 0) ? '' : total > max ? `Over sertifikatets maks ${max} kg med ${total - max} kg. I ORC-regatta må dere da ha nytt sertifikat.`
+    : total < min ? `Under ${min} kg, minstevekten når regattaen krever den.` : '';
+
+  const cfg = { n, kg, cockpit }, winds = [3, 5, 7, 10], mineP = crewPolar(mode, cfg);
+  const change = (w, f) => pct(f(polarAt(mineP, w / KN)) / f(polarAt(mode, w / KN)) - 1);
+  $('crewTable').innerHTML = `<tr><th>Vind m/s</th>${winds.map(w => `<th>${w}</th>`).join('')}</tr>`
+    + [['Kryss', p => p.beatSpeed * Math.cos(p.beat * Math.PI / 180)], ['Slør', p => p.target(100)], ['Lens', p => p.runSpeed * -Math.cos(p.gybe * Math.PI / 180)]]
+      .map(([name, f]) => `<tr><td>${name}</td>${winds.map(w => `<td>${change(w, f)}</td>`).join('')}</tr>`).join('');
+}
+
+function saveCrew() {
+  save('settings', settings);
+  plans = []; planDirty = true; crewShown = '';
+  drawRoute(); render(); drawCrew();
+}
+// manuell plassering: dra figurene i skissen
+const boatPoint = e => { const p = new DOMPoint(e.clientX, e.clientY).matrixTransform($('crewBoat').getScreenCTM().inverse()); return [p.x, p.y]; };
+$('crewBoat').onpointerdown = e => {
+  const g = e.target.closest('g[data-i]');
+  if (!g) return;
+  crewDrag = { i: Number(g.dataset.i), view: crewView };
+  $('crewBoat').setPointerCapture(e.pointerId);
+  e.preventDefault();
+};
+$('crewBoat').onpointermove = e => {
+  if (!crewDrag) return;
+  const { i, view } = crewDrag, [x, y] = boatPoint(e);
+  const at = Math.min(0.95, Math.max(0.12, (y - 20) / 320));
+  const width = Math.max(1, beamAt(at) * 74 / BOAT.halfBeam - 11) * (i <= Number(settings.cockpit) ? 0.75 : 1);
+  view.people[i] = { ...view.people[i], y: at, s: Math.min(1, Math.max(-1, (x - 100) / width * (view.starboard ? 1 : -1))) };
+  settings.crewPos = { people: view.people.map(p => ({ ...p })), trim: trimPenalty(view.people, view.auto, view.kg) };
+  crewShown = ''; drawCrew();
+};
+$('crewBoat').onpointerup = $('crewBoat').onpointercancel = () => { if (crewDrag) { crewDrag = null; saveCrew(); } };
+$('crewAuto').onclick = () => { settings.crewPos = null; saveCrew(); };
+
+const crewControl = L.control({ position: 'topright' });
+crewControl.onAdd = () => {
+  const b = L.DomUtil.create('button', 'crewButton');
+  b.type = 'button'; b.textContent = '👥'; b.title = 'Mannskap og plassering';
+  L.DomEvent.disableClickPropagation(b);
+  b.onclick = () => { $('crewDialog').showModal(); crewShown = ''; drawCrew(); };
+  return b;
+};
+crewControl.addTo(map);
+for (const id of ['crewView', 'crewWind', 'crewTack']) $(id).onchange = drawCrew;
+
 function drawRoute() {
   routeLayer.clearLayers();
   const style = [{ color: '#ef4444', weight: 5, dashArray: '8 8' }, { color: '#f59e0b', weight: 3.5, dashArray: '8 8' }];
@@ -134,7 +251,7 @@ function drawRoute() {
   });
   const mark = activeMark(), s = sampleHere();
   if (pos && mark && s) {
-    const lines = laylines(ll(pos), ll(mark), s, settings.polar, settings.performance / 100);
+    const lines = laylines(ll(pos), ll(mark), s, polarSpec(), settings.performance / 100);
     if (lines) for (const end of [lines.port, lines.starboard]) L.polyline([ll(mark), end], { color: '#e2e8f0', weight: 1.5, opacity: 0.75, interactive: false }).addTo(routeLayer);
   }
 }
@@ -265,7 +382,7 @@ function requestPlan() {
     id: ++planId, from: ll(pos), legs: [ll(mark), ...(next ? [ll(next)] : [])],
     rounds: [roundingFor(state.active) && { ...roundingFor(state.active), done: passState.done }, ...(next ? [roundingFor(state.active + 1)] : [])],
     points: weather?.points, obs: activeObs(),
-    opts: { polar: settings.polar, performance: settings.performance / 100, tackPenalty: settings.tackPenalty, gybePenalty: settings.gybePenalty, margin: settings.margin, tack: sentTack, shadow: settings.shadow, shift: settings.autoShift ? windShift : null },
+    opts: { polar: polarSpec(), performance: settings.performance / 100, tackPenalty: settings.tackPenalty, gybePenalty: settings.gybePenalty, margin: settings.margin, tack: sentTack, shadow: settings.shadow, shift: settings.autoShift ? windShift : null },
     previous: plans[0]?.ok ? plans[0] : null,
   });
 }
@@ -300,7 +417,7 @@ function onPosition(next) {
   if (pos.source !== 'manual' && pos.source !== 'demo') windShift = observedShift(next.t, state.shift, tack) ?? (windShift && next.t - windShift.t < 15 * 60000 ? windShift : null);
   // Vindlogg: på bidevind avslører styrt kurs hvor vinden kommer fra
   if (s && tack && pos.sog > 0.8 && pos.source !== 'manual' && pos.source !== 'demo' && Math.abs(angDiff(pos.cog, s.twd)) < 60) {
-    windLog.push({ t: next.t, twd: windFromCloseHauled(pos.cog, tack, s.tws, settings.polar, s.cur, pos.sog) });
+    windLog.push({ t: next.t, twd: windFromCloseHauled(pos.cog, tack, s.tws, polarSpec(), s.cur, pos.sog) });
     while (next.t - windLog[0].t > 20 * 60000) windLog.shift();
   }
 
@@ -428,10 +545,10 @@ function renderCommand(s) {
   // Står vi på layline akkurat nå? Det overstyrer planen.
   if (moving && tack && distance(ll(pos), ll(mark)) > 60) {
     const twa = Math.abs(angDiff(pos.cog, s.twd));
-    const p = polarAt(settings.polar, s.tws);
+    const p = polarAt(polarSpec(), s.tws);
     const upwindBoard = twa < p.beat + 15 && Math.abs(angDiff(bearing(ll(pos), ll(mark)), s.twd)) < 90;
     const downBoard = twa > p.gybe - 20 && Math.abs(angDiff(bearing(ll(pos), ll(mark)), s.twd)) > 90;
-    if ((upwindBoard || downBoard) && onLayline(ll(pos), ll(mark), s, settings.polar, tack, 0, settings.performance / 100)) {
+    if ((upwindBoard || downBoard) && onLayline(ll(pos), ll(mark), s, polarSpec(), tack, 0, settings.performance / 100)) {
       const word = upwindBoard ? 'SLÅ' : 'JIBB';
       sayOnce('layline', `${word} nå. Du er på layline.`);
       return command(`${word} NÅ`, `Layline til ${mark.name}`, 'now');
@@ -467,7 +584,7 @@ function render() {
     // Fart gjennom vann ≈ fart over grunn minus strøm
     const v = vec(pos.cog, pos.sog);
     const stw = Math.hypot(v[0] - s.cur[0], v[1] - s.cur[1]) / KN;
-    const target = polarAt(settings.polar, s.tws).target(angDiff(pos.cog, s.twd));
+    const target = polarAt(polarSpec(), s.tws).target(angDiff(pos.cog, s.twd));
     if (target > 0.5) pct = `${Math.round((stw / target) * 100)} % av polar (${target.toFixed(1)})`;
   }
   $('iPct').textContent = pct;
@@ -494,7 +611,7 @@ function render() {
     compare = `${better} halser først sparer ${clock(Math.abs(t.port - t.starboard))}`;
   } else if (t?.port && t?.starboard) compare = 'Begge halser er omtrent like raske nå';
   $('tackCompare').textContent = compare;
-  $('planInfo').textContent = plan?.ok ? `${meters(plan.meters)} å seile · ${plan.maneuvers.filter(m => m.type === 'SLÅ' || m.type === 'JIBB').length} slag/jibb · ${plan.kept ? 'planen beholdt' : 'ny plan'} · ${POLARS[settings.polar].label}` : '';
+  $('planInfo').textContent = plan?.ok ? `${meters(plan.meters)} å seile · ${plan.maneuvers.filter(m => m.type === 'SLÅ' || m.type === 'JIBB').length} slag/jibb · ${plan.kept ? 'planen beholdt' : 'ny plan'} · ${POLARS[settings.polar].label}${crewCfg() ? ` · justert for ${settings.crew} mann` : ''}` : '';
 
   const warnings = [];
   if (pos?.sog > 0.8 && shoal.distance != null) warnings.push(`⚠ GRUNT FORUT: ca. ${shoal.distance} m`);
@@ -735,7 +852,7 @@ function calibrate(tack) {
   if (!s || recent.length < 5 || !(pos.sog > 0.8)) return alert('Trenger GPS, fart og vinddata. Seil jevnt i 20 sekunder først.');
   const sin = recent.reduce((a, r) => a + Math.sin(r.cog * Math.PI / 180), 0);
   const cos = recent.reduce((a, r) => a + Math.cos(r.cog * Math.PI / 180), 0);
-  let twd = windFromCloseHauled(Math.atan2(sin, cos) * 180 / Math.PI, tack, s.tws, settings.polar, s.cur, pos.sog);
+  let twd = windFromCloseHauled(Math.atan2(sin, cos) * 180 / Math.PI, tack, s.tws, polarSpec(), s.cur, pos.sog);
   lastCal[tack] = { twd, t: Date.now() };
   const other = lastCal[-tack];
   if (other && Date.now() - other.t < 10 * 60000) twd = norm(twd + angDiff(other.twd, twd) / 2);
@@ -751,7 +868,7 @@ $('obsSet').onclick = () => {
 };
 $('obsClear').onclick = () => { obs = null; save('obs', null); useWindSource('fetched'); $('obsInfo').textContent = 'Bruker hentet vinddata.'; drawWind(); render(); };
 
-for (const id of ['windSource', 'polar', 'performance', 'tackPenalty', 'gybePenalty', 'margin', 'radius', 'mapType', 'voice', 'follow', 'showNext', 'shadow', 'autoShift']) {
+for (const id of ['windSource', 'polar', 'performance', 'tackPenalty', 'gybePenalty', 'margin', 'radius', 'mapType', 'voice', 'follow', 'showNext', 'shadow', 'autoShift', 'crew', 'crewKg', 'cockpit', 'crewRoute']) {
   const el = $(id), box = el.type === 'checkbox';
   el[box ? 'checked' : 'value'] = settings[id];
   el.onchange = () => {
@@ -760,7 +877,7 @@ for (const id of ['windSource', 'polar', 'performance', 'tackPenalty', 'gybePena
     if (id === 'windSource') { planDirty = true; drawWind(); }
     else if (id === 'mapType') setMap(settings.mapType);
     else if (!['voice', 'follow', 'radius'].includes(id)) { plans = []; planDirty = true; drawRoute(); }
-    render();
+    crewShown = ''; render(); drawCrew();
   };
 }
 $('demo').onclick = () => { keepAwake(); startDemo(); };
@@ -770,7 +887,7 @@ $('demoCourse').onclick = () => {
   setCourse([{ lat: 59.2015, lon: 10.7663, name: 'Start' }, { lat: 59.182, lon: 10.752 }, { lat: 59.175, lon: 10.79 }, { lat: 59.2015, lon: 10.7663, name: 'Mål' }]);
 };
 
-setInterval(() => { tickTimer(); requestPlan(); render(); renderTrend(); }, 1000);
+setInterval(() => { tickTimer(); requestPlan(); render(); renderTrend(); drawCrew(); }, 1000);
 setInterval(() => refreshWeather(), 60000);
 refreshLive();
 setInterval(refreshLive, 60000);

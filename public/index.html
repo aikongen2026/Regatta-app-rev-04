@@ -29,6 +29,34 @@
   </div>
   <div id="warn" hidden></div>
   <div id="map"></div>
+  <dialog id="crewDialog">
+    <form method="dialog">
+      <div class="row">
+        <label>Antall om bord<input id="crew" type="number" inputmode="numeric" min="0" max="10"></label>
+        <label>Kg per person<input id="crewKg" type="number" inputmode="numeric" min="40" max="150"></label>
+        <label>I cockpit<select id="cockpit"><option value="1">Rormann + 1</option><option value="2">Rormann + 2</option></select></label>
+      </div>
+      <p id="crewNote" class="note"></p>
+      <p id="crewLimit" class="warnText"></p>
+      <div class="row">
+        <label>Kurs<select id="crewView"><option value="now">Nå</option><option value="42">Kryss</option><option value="90">Slør</option><option value="160">Lens</option></select></label>
+        <label>Vind<select id="crewWind"><option value="now">Nå</option><option value="3">3 m/s</option><option value="5">5 m/s</option><option value="7">7 m/s</option><option value="10">10 m/s</option></select></label>
+        <label>Halser<select id="crewTack"><option value="now">Nå</option><option value="port">Babord</option><option value="starboard">Styrbord</option></select></label>
+      </div>
+      <svg id="crewBoat" viewBox="0 0 200 356" role="img" aria-label="Båten sett ovenfra med plassering av mannskap"></svg>
+      <p class="muted">Baugen opp. Oransje = rormann, grønn = cockpit. Dra en figur for å flytte selv.</p>
+      <div class="row">
+        <button id="crewAuto" type="button">Auto plassering</button>
+        <label class="check"><input type="checkbox" id="crewRoute"> Bruk min plassering i ruten</label>
+      </div>
+      <p id="crewRoles" class="muted"></p>
+      <p id="crewText"></p>
+      <div id="crewResult" class="note"></div>
+      <table id="crewTable"></table>
+      <p class="muted">Tabellen viser fart mot sertifikatets mannskap. Beregnet fra Lates to ORC-sertifikater (170 og 415 kg) og ORCs formel for mannskapets rettende moment. Over 415 kg er en forlengelse, ikke ORC-tall.</p>
+      <button>Lukk</button>
+    </form>
+  </dialog>
 
   <main>
     <section data-tab="seil">

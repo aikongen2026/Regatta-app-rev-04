@@ -1,3 +1,5 @@
+import { autoLayout, momentOf } from '../public/js/crew.js';
+import { crewPolar, crewMoment, powerOf, REF } from '../public/js/crewpolar.js';
 import { readCourse } from '../public/js/coursetext.js';
 import { isPublic, pageText } from '../server.mjs';
 import test from 'node:test';
@@ -6,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { route, plan } from '../public/js/router.js';
 import { makeField } from '../public/js/wind.js';
 import { makeLand } from '../public/js/land.js';
-import { polarAt } from '../public/js/polar.js';
+import { polarAt, POLARS } from '../public/js/polar.js';
 import { destination, distance, angDiff, KN } from '../public/js/geo.js';
 import { boards, onLayline, startInfo, passedMark, windTrend } from '../public/js/tactics.js';
 import { parsePair } from '../public/js/io.js';
@@ -254,4 +256,28 @@ test('laylines regner med samme ytelse og sjø som ruten', () => {
   // med strøm endrer lavere fart selve linjen
   const c = { ...s, cur: [0.5, 0] };
   assert.ok(Math.abs(boards(c, 'orc', true).port.cog - boards(c, 'orc', true, 0.7).port.cog) > 1);
+});
+
+test('mannskap: regnet fra ORC-sertifikatene', () => {
+  assert.ok(Math.abs(crewMoment(REF.orc) - 570) < 2);
+  const same = (a, b) => [a.beatVMG, a.runVMG, a.beatAngle, a.gybeAngle, ...a.rows].flat().every((v, i) => Math.abs(v - [b.beatVMG, b.runVMG, b.beatAngle, b.gybeAngle, ...b.rows].flat()[i]) < 1e-9);
+  assert.ok(same(crewPolar('orc', REF.orc), POLARS.orc));
+  // DH-mannskap på full polar skal gi DH-sertifikatet, og omvendt
+  assert.ok(same(crewPolar('orc', REF.doublehanded), POLARS.doublehanded));
+  assert.ok(same(crewPolar('doublehanded', REF.doublehanded), POLARS.doublehanded));
+  const vmg = (n, kn) => { const p = polarAt(crewPolar('orc', { n, kg: 85, cockpit: 1 }), kn); return p.beatSpeed * Math.cos(p.beat * Math.PI / 180); };
+  assert.ok(vmg(7, 5) < vmg(4, 5));   // lite vind: tyngre er tregere
+  assert.ok(vmg(7, 18) > vmg(6, 18) && vmg(6, 18) > vmg(4, 18)); // frisk kryss
+  assert.ok(crewMoment({ n: 6, kg: 85, cockpit: 2 }) < crewMoment({ n: 6, kg: 85, cockpit: 1 }));
+  assert.ok(powerOf(4, 45) === 0 && powerOf(18, 45) === 1 && powerOf(18, 160) < 0.3);
+});
+
+test('mannskap: plassering', () => {
+  for (const n of [1, 2, 5, 7, 10]) for (const cockpit of [1, 2]) for (const twa of [45, 160]) for (const tws of [4, 9, 20]) {
+    const { people } = autoLayout(n, cockpit, twa, tws, tws / 20);
+    assert.equal(people.length, n);
+    assert.ok(people.every(p => p.y > 0.05 && p.y < 0.95 && Math.abs(p.s) <= 1));
+  }
+  const full = autoLayout(6, 1, 45, 20, 1).people;
+  assert.ok(Math.abs(momentOf(full.map(p => ({ ...p, s: 1 })), 85, 1) - crewMoment({ n: 6, kg: 85, cockpit: 1 })) < 40);
 });
