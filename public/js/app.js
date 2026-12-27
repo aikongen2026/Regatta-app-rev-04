@@ -1,11 +1,12 @@
 import { distance, bearing, destination, angDiff, norm, frame, vec, KN } from './geo.js';
 import { polarAt, POLARS } from './polar.js';
 import { makeField } from './wind.js';
-import { laylines, onLayline, makeShiftTracker, windTrend, windFromCloseHauled, startInfo, passedMark } from './tactics.js';
+import { laylines, onLayline, makeShiftTracker, windTrend, windFromCloseHauled, startInfo } from './tactics.js';
 import { observedShift } from './shadow.js';
+import { rounded } from './rounding.js';
 import { parsePair, parseList, parseFile, toGpx } from './io.js';
 
-const VERSION = '36.4.0';
+const VERSION = '36.5.0';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
@@ -28,6 +29,11 @@ const shifts = makeShiftTracker();
 const saveCourse = () => save('course', { marks: state.marks, active: state.active, line: state.line });
 const ll = p => [p.lat, p.lon];
 const activeMark = () => state.marks[state.active];
+/** Data for runding av merke i. Start og mål rundes ikke. */
+function roundingFor(i) {
+  const m = state.marks;
+  return i > 0 && i < m.length - 1 ? { prev: ll(m[i - 1]), next: ll(m[i + 1]), side: m[i].side || 'port' } : null;
+}
 let windShift = null; // vindskift målt fra egen kurs (kun ekte GPS)
 let live = null; // nå-vind hentet fra nettet
 // Vinden som korrigerer varselet: hentet nå-vind, eller avlesning fra båtens måler
@@ -97,12 +103,20 @@ function drawCourse() {
     const name = document.createElement('span');
     name.textContent = `${i + 1}. ${m.name}`;
     name.onclick = () => setActive(i);
+    const sideButton = document.createElement('button');
+    if (roundingFor(i)) {
+      const sb = m.side === 'starboard';
+      sideButton.textContent = sb ? 'Styrbord' : 'Babord';
+      sideButton.className = sb ? 'starboard' : 'port';
+      sideButton.title = 'Siden merket skal ligge på når du runder';
+      sideButton.onclick = () => { m.side = sb ? 'port' : 'starboard'; courseChanged(); };
+    } else sideButton.hidden = true;
     const button = (text, fn, disabled) => {
       const b = document.createElement('button');
       b.textContent = text; b.onclick = fn; b.disabled = !!disabled;
       return b;
     };
-    li.append(name,
+    li.append(name, sideButton,
       button('↑', () => { state.marks.splice(i - 1, 0, ...state.marks.splice(i, 1)); courseChanged(); }, i === 0),
       button('✕', () => { state.marks.splice(i, 1); if (state.active > i) state.active--; courseChanged(); }));
     $('marks').append(li);
@@ -248,6 +262,7 @@ function requestPlan() {
   sentTack = currentTack();
   worker.postMessage({
     id: ++planId, from: ll(pos), legs: [ll(mark), ...(next ? [ll(next)] : [])],
+    rounds: [roundingFor(state.active), ...(next ? [roundingFor(state.active + 1)] : [])],
     points: weather?.points, obs: activeObs(),
     opts: { polar: settings.polar, performance: settings.performance / 100, tackPenalty: settings.tackPenalty, gybePenalty: settings.gybePenalty, margin: settings.margin, tack: sentTack, shadow: settings.shadow, shift: settings.autoShift ? windShift : null },
     previous: plans[0]?.ok ? plans[0] : null,
@@ -283,14 +298,15 @@ function onPosition(next) {
   else state.shift = null;
   if (pos.source !== 'manual' && pos.source !== 'demo') windShift = observedShift(next.t, state.shift, tack) ?? (windShift && next.t - windShift.t < 15 * 60000 ? windShift : null);
   // Vindlogg: på bidevind avslører styrt kurs hvor vinden kommer fra
-  if (s && tack && pos.sog > 0.8 && pos.source !== 'manual' && Math.abs(angDiff(pos.cog, s.twd)) < 60) {
+  if (s && tack && pos.sog > 0.8 && pos.source !== 'manual' && pos.source !== 'demo' && Math.abs(angDiff(pos.cog, s.twd)) < 60) {
     windLog.push({ t: next.t, twd: windFromCloseHauled(pos.cog, tack, s.tws, settings.polar, s.cur, pos.sog) });
     while (next.t - windLog[0].t > 20 * 60000) windLog.shift();
   }
 
   // Merkepassering (ikke startmerket, og ikke når båten er satt manuelt)
   const mark = activeMark();
-  if (mark && pos.source !== 'manual' && state.active < state.marks.length - 1 && passedMark(ll(pos), ll(mark), settings.radius, passState)) {
+  if (mark && pos.source !== 'manual' && state.active < state.marks.length - 1 && roundingFor(state.active) && prev
+      && rounded(ll(prev), ll(pos), roundingFor(state.active).prev, ll(mark), roundingFor(state.active).next, roundingFor(state.active).side)) {
     say(`${mark.name} passert`);
     setActive(state.active + 1);
   }
@@ -369,6 +385,7 @@ function startDemo() {
       at = step < left ? destination(at, cog, step) : target;
       seconds -= step / speed;
       simTime += (step / speed) * 1000;
+      if (step >= left && pts[idx].arc) { idx++; break; } // ta med hvert punkt i rundingen
     }
     onPosition({ lat: at[0], lon: at[1], sog: speed, cog, t: simTime, source: 'demo' });
     if (state.active === state.marks.length - 1 && distance(ll(pos), ll(activeMark())) < settings.radius) { stopDemo(); say('Mål'); }
@@ -627,7 +644,7 @@ async function refreshLive() {
   try {
     const data = await (await fetch(`api/wind?point=${p.lat.toFixed(3)},${p.lon.toFixed(3)}`)).json();
     if (!data.ok) return;
-    live = data;
+    live = { ...data, tws: data.tws / KN }; // tjenesten gir m/s, appen regner i knop
     drawWind(); render();
   } catch { /* uten dekning: siste verdi brukes i inntil 30 min */ }
 }

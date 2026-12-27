@@ -8,6 +8,7 @@ import { polarAt } from '../public/js/polar.js';
 import { destination, distance, angDiff, KN } from '../public/js/geo.js';
 import { onLayline, startInfo, passedMark, windTrend } from '../public/js/tactics.js';
 import { parsePair } from '../public/js/io.js';
+import { roundingPoints, rounded, remainingPoints } from '../public/js/rounding.js';
 import { makeShadow, adjustField, observedShift } from '../public/js/shadow.js';
 
 const T0 = Date.UTC(2027, 4, 1, 10);
@@ -183,4 +184,25 @@ test('observert skift dreier vinden og dør ut', () => {
   const f = adjustField(base, { shift: { t: 0, deg: 10 } });
   assert.equal(f.sample(0, 0, 0).twd, 210);
   assert.ok(f.sample(0, 0, 30 * 60000).twd < 200.1);
+});
+
+test('runding går på riktig side og merket regnes rundet først da', () => {
+  const mark = [59.2, 10.7], south = destination(mark, 180, 500), west = destination(mark, 270, 500);
+  // Kommer fra sør, skal videre vestover: babord runding går øst og nord for bøyen
+  const pts = roundingPoints(south, mark, west, 'port');
+  assert.ok(pts[0][1] > mark[1] && pts.at(-1)[0] > mark[0], JSON.stringify(pts));
+  let hit = false;
+  for (let i = 1; i < pts.length; i++) hit ||= rounded(pts[i - 1], pts[i], south, mark, west, 'port');
+  assert.ok(hit, 'riktig vei rundt skal telle');
+  // Snarveien på innsiden teller ikke
+  assert.ok(!rounded(destination(mark, 180, 30), destination(mark, 270, 30), south, mark, west, 'port'));
+  assert.ok(remainingPoints(pts, mark, 'port', pts[1]).length < pts.length);
+});
+
+test('passering uten sving: ruten går forbi porten, ikke bare til den', () => {
+  const mark = [59.2, 10.7], from = destination(mark, 45, 500), next = destination(mark, 285, 500);
+  for (const side of ['port', 'starboard']) {
+    const pts = roundingPoints(from, mark, next, side);
+    assert.ok(rounded(pts[0], pts.at(-1), from, mark, next, side), side);
+  }
 });

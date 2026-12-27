@@ -41,7 +41,9 @@ export function parseFile(text) {
     return out.filter(p => valid(p.lat, p.lon));
   }
   const doc = new DOMParser().parseFromString(t, 'application/xml');
-  const gpx = tag => [...doc.getElementsByTagName(tag)].map(e => ({
+  // Har filen flere ruter, gjelder den første (banen)
+  const scope = tag => (tag === 'rtept' && doc.getElementsByTagName('rte')[0]) || doc;
+  const gpx = tag => [...scope(tag).getElementsByTagName(tag)].map(e => ({
     lat: Number(e.getAttribute('lat')), lon: Number(e.getAttribute('lon')),
     name: e.getElementsByTagName('name')[0]?.textContent || undefined,
   }));
@@ -63,6 +65,7 @@ export function toGpx({ marks = [], route = [], track = [] }) {
     `<${tag} lat="${p.lat.toFixed(6)}" lon="${p.lon.toFixed(6)}">${time ? `<time>${new Date(time).toISOString()}</time>` : ''}${name ? `<name>${esc(name)}</name>` : ''}</${tag}>`;
   return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Never 2 late Regatta" xmlns="http://www.topografix.com/GPX/1/1">\n${[
     ...marks.map(m => pt('wpt', m, m.name)),
+    marks.length > 1 ? `<rte><name>Bane</name>${marks.map(m => pt('rtept', m, m.name)).join('')}</rte>` : '',
     route.length ? `<rte><name>Anbefalt rute</name>${route.map((p, i) => pt('rtept', p, `R${i}`)).join('')}</rte>` : '',
     track.length ? `<trk><name>Seilt spor</name><trkseg>${track.map(p => pt('trkpt', p, null, p.t)).join('')}</trkseg></trk>` : '',
   ].filter(Boolean).join('\n')}\n</gpx>\n`;
