@@ -1,13 +1,15 @@
 // Banekart fra bilde: les automatisk (når serveren er satt opp) eller merk punktene selv,
 // legg bildet på kartet med to kjente punkter, og send resultatet til forhåndsvisningen.
 import { fitImage } from './georef.js';
+import { readCourse, warningFor } from './coursetext.js';
+import { openPdf, pdfText, pdfPage } from './pdftext.js';
 
 const $ = id => document.getElementById(id);
 const CODE = 'regatta36.courseCode';
 
 export function setupCourseImage({ map, showFound }) {
   let image = null; // {data (base64), width, height}
-  let marks = [], courses = [], notes = '', align = null;
+  let marks = [], courses = [], notes = '', align = null, pdf = null; // pdf = {doc, page}
 
   const note = text => { $('imageNote').textContent = text; };
   function draw() {
@@ -26,12 +28,27 @@ export function setupCourseImage({ map, showFound }) {
 
   function close() {
     image = null; marks = []; courses = []; align = null;
+    $('imageNext').hidden = true;
     map.off('click', onMap);
     $('imagePanel').hidden = true;
   }
 
+  /** PDF med koordinater leses rett inn. Uten koordinater vises siden som bilde. */
+  async function loadPdf(file) {
+    close();
+    pdf = null;
+    const doc = await openPdf(file);
+    const text = await pdfText(doc);
+    const result = readCourse(text);
+    if (result.marks.length >= 2) return showFound(result, warningFor(text));
+    pdf = { doc, page: 1 };
+    await load(await pdfPage(doc, 1));
+    note(`Fant ingen koordinater i PDF-en, så side 1 av ${doc.numPages} vises som bilde. Trykk på merkene i rundingsrekkefølge, og så «Juster mot kartet».`);
+  }
+
   async function load(file) {
-    if (!file?.type.startsWith('image/')) return alert('Velg et bilde (JPG eller PNG). Fra en PDF: ta et skjermbilde og lim det inn.');
+    if (file?.type === 'application/pdf' || /\.pdf$/i.test(file?.name || '')) return loadPdf(file);
+    if (!file?.type.startsWith('image/')) return alert('Velg et bilde (JPG eller PNG) eller en PDF.');
     const bitmap = await createImageBitmap(file);
     const scale = Math.min(1, 1568 / Math.max(bitmap.width, bitmap.height)); // da trenger ikke koordinatene omregning
     const canvas = document.createElement('canvas');
@@ -43,13 +60,14 @@ export function setupCourseImage({ map, showFound }) {
     image = { data: url.slice(url.indexOf(',') + 1), width: canvas.width, height: canvas.height };
     $('imageView').src = url;
     $('imagePanel').hidden = false;
+    $('imageNext').hidden = !(pdf?.doc.numPages > 1);
     note('Trykk «Les automatisk», eller trykk på merkene i bildet i den rekkefølgen de skal rundes. Deretter «Juster mot kartet».');
     draw();
     $('imagePanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
     try {
       const status = await (await fetch('api/course-image')).json();
       $('imageRead').hidden = !status.enabled;
-      if (!status.enabled) note('Automatisk lesing er ikke slått på ennå. Trykk på merkene i bildet i den rekkefølgen de skal rundes, og så «Juster mot kartet».');
+      if (!status.enabled) note('Trykk på merkene i bildet i den rekkefølgen de skal rundes, og så «Juster mot kartet». Vil du slippe å trykke, bruk «Kopier instruks til AI-chat» over.');
     } catch { $('imageRead').hidden = true; }
   }
 
@@ -132,7 +150,13 @@ export function setupCourseImage({ map, showFound }) {
   };
   $('imageUndo').onclick = () => { marks.pop(); draw(); };
   $('imageRead').onclick = read;
-  $('imageClose').onclick = close;
+  $('imageClose').onclick = () => { pdf = null; close(); };
+  $('imageNext').onclick = async () => {
+    const doc = pdf.doc, page = (pdf.page % doc.numPages) + 1;
+    pdf = { doc, page };
+    await load(await pdfPage(doc, page));
+    note(`Side ${page} av ${doc.numPages}. Trykk på merkene i rundingsrekkefølge, og så «Juster mot kartet».`);
+  };
   $('imageDone').onclick = () => {
     const usable = marks.filter(m => m.lat != null);
     const point = m => ({ lat: m.lat, lon: m.lon, name: m.name, side: m.side });
@@ -145,12 +169,13 @@ export function setupCourseImage({ map, showFound }) {
     const warning = usable.some(m => m.source === 'estimated') ? 'Posisjonene er anslått fra bildet og kan være mange hundre meter feil.' : '';
     showFound({ marks: usable.map(point), courses: list }, warning);
   };
-  $('imageFile').onchange = e => { const file = e.target.files[0]; e.target.value = ''; if (file) load(file).catch(() => alert('Kunne ikke åpne bildet.')); };
+  $('imageFile').onchange = e => { const file = e.target.files[0]; e.target.value = ''; pdf = null; if (file) load(file).catch(err => { console.error(err); alert('Kunne ikke åpne filen.'); }); };
   document.addEventListener('paste', e => {
     const item = [...(e.clipboardData?.items || [])].find(i => i.type.startsWith('image/'));
     if (!item) return;
     e.preventDefault();
     document.querySelector('nav [data-go="bane"]').click();
+    pdf = null;
     load(item.getAsFile()).catch(() => alert('Kunne ikke åpne bildet.'));
   });
 }

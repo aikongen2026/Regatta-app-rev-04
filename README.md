@@ -24,7 +24,10 @@ Appen erstatter ikke sjøkart.
 
 ## Banekart fra bilde
 
-Bilder kan legges inn og punktene merkes for hånd uten noe oppsett (Bane → Bilde av banekart, eller Ctrl+V).
+Alt dette er gratis og uten oppsett (Bane → Les inn bane):
+
+- PDF med koordinater leses rett inn på enheten (pdf.js).
+- Bilder: trykk på merkene og juster mot kartet med to punkter, eller bruk «Kopier instruks til AI-chat» og lim svaret inn.
 
 Automatisk lesing bruker Claude og koster penger per bilde. Den slås på med to miljøvariabler på serveren (Render → Environment):
 

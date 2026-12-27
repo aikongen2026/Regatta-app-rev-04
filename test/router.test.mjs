@@ -2,7 +2,8 @@ import { autoLayout, momentOf } from '../public/js/crew.js';
 import { crewPolar, crewMoment, powerOf, REF } from '../public/js/crewpolar.js';
 import { fitImage } from '../public/js/georef.js';
 import { readCourseImage, SCHEMA } from '../courseimage.mjs';
-import { readCourse } from '../public/js/coursetext.js';
+import { toLines } from '../public/js/pdftext.js';
+import { readCourse, warningFor, AI_PROMPT } from '../public/js/coursetext.js';
 import { isPublic, pageText } from '../server.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -312,4 +313,16 @@ test('bildelesing krever oppsett, riktig kode og et bilde', async () => {
     }
   }
   assert.equal(SCHEMA.additionalProperties, false);
+});
+
+test('PDF-tekst og svar fra en AI-chat blir til en bane', () => {
+  const at = (str, x, y) => ({ str, width: str.length * 5, transform: [1, 0, 0, 1, x, y] });
+  const text = toLines([at('59°52,500\'N', 120, 700), at('Merke 1', 40, 701), at('010°40,200\'E', 220, 700), at('Start 59.85000, 10.65000', 40, 720)]);
+  assert.deepEqual(readCourse(text).marks.map(m => m.name), ['Start', 'Merke 1']);
+  const reply = '```\n**Start** 59.84000, 10.62000 (anslått)\nMerke 1 59.87000, 10.66000 babord\nMål 59.84100, 10.62100\n**Bane 1:** Start - 1 (sb) - Mål\n```';
+  const { marks, courses } = readCourse(reply);
+  assert.deepEqual(marks.map(m => m.name), ['Start', 'Merke 1', 'Mål']);
+  assert.deepEqual(courses[0].points.map(p => p.side), [undefined, 'starboard', undefined]);
+  assert.ok(warningFor(reply).length > 0);
+  assert.equal(readCourse(AI_PROMPT).marks.length, 0);
 });

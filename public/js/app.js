@@ -5,12 +5,12 @@ import { laylines, onLayline, makeShiftTracker, windTrend, windFromCloseHauled, 
 import { observedShift } from './shadow.js';
 import { trackRounding } from './rounding.js';
 import { parsePair, parseFile, toGpx } from './io.js';
-import { readCourse } from './coursetext.js';
+import { readCourse, warningFor, AI_PROMPT } from './coursetext.js';
 import { setupCourseImage } from './courseimage.js';
 import { autoLayout, momentOf, trimPenalty, beamAt, LIMITS } from './crew.js';
 import { crewPolar, powerOf, BOAT } from './crewpolar.js';
 
-const VERSION = '36.9.0';
+const VERSION = '36.10.0';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
@@ -783,9 +783,19 @@ function showFound(result, warning = '') {
 function readText(text) {
   const result = readCourse(text);
   if (!result.marks.length) return alert('Fant ingen koordinater i teksten.');
-  showFound(result);
+  showFound(result, warningFor(text));
 }
 setupCourseImage({ map, showFound });
+$('copyPrompt').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(AI_PROMPT);
+    $('promptNote').textContent = 'Kopiert. Åpne Claude eller ChatGPT, legg ved bildet, lim inn instruksen, og lim svaret i feltet under.';
+  } catch {
+    $('coordList').value = AI_PROMPT;
+    $('coordList').select();
+    $('promptNote').textContent = 'Kopier teksten i feltet under selv. Lim deretter AI-svaret inn i det samme feltet.';
+  }
+};
 $('foundCourse').onchange = e => pickDraft(Number(e.target.value));
 $('importList').onclick = () => readText($('coordList').value);
 $('readUrl').onclick = async () => {

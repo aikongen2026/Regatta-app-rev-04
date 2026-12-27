@@ -78,8 +78,24 @@ function findCourses(lines, marks) {
   return courses;
 }
 
+/** Instruks til en AI-chat brukeren allerede har. Plassholderne har ingen tall, så den tolkes ikke selv som en bane. */
+export const AI_PROMPT = `Les banekartet i det vedlagte bildet. Svar KUN med linjer i dette formatet, uten annen tekst:
+Start <breddegrad>, <lengdegrad>
+Merke 1 <breddegrad>, <lengdegrad> babord
+Mål <breddegrad>, <lengdegrad>
+Bane 1: Start - 1 (sb) - Mål
+
+Regler:
+- Desimalgrader med fem desimaler, punktum som desimaltegn.
+- Bruk koordinatene som står i bildet. Står de ikke der, anslå dem ut fra kartet og skriv (anslått) bakerst på linjen.
+- Skriv babord eller styrbord bare når bildet sier det.
+- Én Bane-linje for hver bane, med merkene i rundingsrekkefølge.
+- Ikke finn på merker eller baner.`;
+
+export const warningFor = text => (/anslått/i.test(text) ? 'Noen posisjoner er anslått fra et kartbilde og kan være mange hundre meter feil. Sjekk dem mot kartet og dra merkene på plass.' : '');
+
 export function readCourse(text) {
-  const lines = String(text || '').split(/[\n\r]+/).map(l => l.trim()).filter(Boolean);
+  const lines = String(text || '').split(/[\n\r]+/).map(l => l.replace(/\*\*|`|\(anslått\)/gi, '').trim()).filter(Boolean);
   const marks = findMarks(lines);
   return { marks, courses: findCourses(lines, marks) };
 }

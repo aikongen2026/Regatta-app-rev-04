@@ -113,9 +113,13 @@
       <h3>Les inn bane</h3>
       <p class="muted">Lim inn tekst fra seilingsbestemmelsene eller en liste, eller skriv en nettadresse. Tekst og nettsider må inneholde koordinater.</p>
       <div class="row">
-        <label class="file">Bilde av banekart<input id="imageFile" type="file" accept="image/*"></label>
+        <label class="file">Bilde eller PDF av banen<input id="imageFile" type="file" accept="image/*,application/pdf,.pdf"></label>
         <span class="muted">eller lim inn et skjermbilde med Ctrl+V</span>
       </div>
+      <div class="row">
+        <button id="copyPrompt">Kopier instruks til AI-chat</button>
+      </div>
+      <p id="promptNote" class="muted">Gratis måte å lese et kartbilde på: kopier instruksen, gi den og bildet til Claude eller ChatGPT, og lim svaret i tekstfeltet under.</p>
       <div id="imagePanel" hidden>
         <p id="imageNote" class="note" role="status"></p>
         <div id="imageWrap"><img id="imageView" alt="Banekartet du har lagt inn"><div id="imageDots"></div></div>
@@ -123,6 +127,7 @@
           <button id="imageRead" hidden>Les automatisk</button>
           <button id="imageAlign">Juster mot kartet</button>
           <button id="imageUndo">Fjern siste punkt</button>
+          <button id="imageNext" hidden>Neste side</button>
           <button id="imageDone" class="primary">Kontroller banen</button>
           <button id="imageClose">Lukk bildet</button>
         </div>
