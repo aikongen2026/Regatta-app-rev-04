@@ -82,12 +82,26 @@
         <button id="searchBtn">Søk</button>
       </div>
       <div id="searchResults"></div>
-      <h3>Lim inn bane</h3>
-      <textarea id="coordList" rows="4" placeholder="Ett punkt per linje: 59.2051, 10.7912"></textarea>
+      <h3>Les inn bane</h3>
+      <p class="muted">Lim inn tekst fra seilingsbestemmelsene eller en liste, eller skriv en nettadresse. Teksten må inneholde koordinater.</p>
       <div class="row">
-        <button id="importList">Importer liste</button>
+        <input id="courseUrl" type="search" inputmode="url" placeholder="https://… (nettside)">
+        <button id="readUrl">Hent side</button>
+      </div>
+      <textarea id="coordList" rows="4" placeholder="Merke 1  N 59° 51,234  Ø 010° 39,876  babord&#10;Bane 1: Start - 1 - Mål"></textarea>
+      <div class="row">
+        <button id="importList">Les teksten</button>
         <label class="file">Åpne GPX / KML / GeoJSON<input id="importFile" type="file" accept=".gpx,.kml,.json,.geojson"></label>
         <button id="exportGpx">Eksporter GPX (Navionics)</button>
+      </div>
+      <div id="found" hidden>
+        <p id="foundNote" class="note"></p>
+        <select id="foundCourse"></select>
+        <ol id="foundList"></ol>
+        <div class="row">
+          <button id="useFound" class="primary">Bruk som bane</button>
+          <button id="dropFound">Forkast</button>
+        </div>
       </div>
     </section>
 

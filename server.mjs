@@ -1,13 +1,16 @@
 // Statisk app + værproxy. Ruting skjer i appen, ikke her.
 // Vind: MET Norway (locationforecast). Strøm/bølger: MET Norway (oceanforecast).
 // Open-Meteo brukes bare hvis MET ikke svarer.
-import { createServer } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import { lookup } from 'node:dns';
+import { BlockList, isIP } from 'node:net';
 import { readFile } from 'node:fs/promises';
 import { gzipSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const VERSION = '36.5.3';
+export const VERSION = '36.6.0';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const UA = process.env.MET_USER_AGENT || `RegattaApp/${VERSION}`;
 const HOURS = 30;
@@ -94,6 +97,57 @@ export function parsePoints(q) {
   return pts.slice(0, 12).map(([a, o]) => [a.toFixed(3), o.toFixed(3)]); // MET: maks 4 desimaler
 }
 
+const internal = new BlockList();
+for (const [net, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 3]]) internal.addSubnet(net, bits, 'ipv4');
+// IPv6: bare vanlige globale adresser (2000::/3) slippes gjennom
+export const isPublic = ip => (isIP(ip) === 4 ? !internal.check(ip, 'ipv4') : isIP(ip) === 6 && /^[23]/.test(ip) && !/^(2001:0?:|2002:)/i.test(ip));
+
+// Sjekken skjer i selve oppslaget, så adressen ikke kan byttes mellom sjekk og tilkobling
+const safeLookup = (host, opts, cb) => lookup(host, { ...opts, all: true }, (err, list) => {
+  if (err) return cb(err);
+  if (!list.length || !list.every(a => isPublic(a.address))) return cb(new Error('ikke en offentlig adresse'));
+  return opts.all ? cb(null, list) : cb(null, list[0].address, list[0].family);
+});
+
+const toText = html => html
+  .replace(/<(script|style|noscript)\b[\s\S]*?<\/\1>/gi, ' ')
+  .replace(/<\/(td|th)>/gi, ' ')
+  .replace(/<(br|\/p|\/div|\/li|\/tr|\/h\d)\b[^>]*>/gi, '\n')
+  .replace(/<[^>]+>/g, '')
+  .replace(/&(#x?[\da-f]+|[a-z]+);/gi, (all, e) => {
+    if (e[0] === '#') { const n = e[1] === 'x' ? parseInt(e.slice(2), 16) : Number(e.slice(1)); return n <= 0x10ffff ? String.fromCodePoint(n) : all; }
+    return { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', deg: '°', prime: '′', Prime: '″', rsquo: '’', rdquo: '”', ndash: '–', mdash: '—', oslash: 'ø', Oslash: 'Ø', aring: 'å', aelig: 'æ' }[e] ?? all;
+  });
+
+export function pageText(address, hops = 3) {
+  return new Promise((resolve, reject) => {
+    let url;
+    try { url = new URL(address); } catch { return reject(new Error('ugyldig adresse')); }
+    const host = url.hostname.replace(/^\[|\]$/g, '');
+    if (!/^https?:$/.test(url.protocol) || url.port || url.username || (isIP(host) && !isPublic(host))) return reject(new Error('adressen kan ikke brukes'));
+    const req = (url.protocol === 'https:' ? httpsRequest : httpRequest)(url, { lookup: safeLookup, headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(9000) }, res => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume();
+        return hops > 0 ? resolve(pageText(new URL(res.headers.location, url).href, hops - 1)) : reject(new Error('for mange videresendinger'));
+      }
+      const type = res.headers['content-type'] || '';
+      if (res.statusCode !== 200) { res.destroy(); return reject(new Error(`siden svarte ${res.statusCode}`)); }
+      if (/pdf/i.test(type)) { res.destroy(); return reject(new Error('adressen er en PDF, som ikke kan leses ennå')); }
+      if (!/^text\/|xml|json/i.test(type)) { res.destroy(); return reject(new Error('adressen er ikke en tekstside')); }
+      const chunks = [];
+      let size = 0;
+      res.on('data', c => { if ((size += c.length) > 2e6) req.destroy(new Error('siden er for stor')); else chunks.push(c); });
+      res.on('end', () => {
+        const body = Buffer.concat(chunks).toString(/8859-1|1252/i.test(type) ? 'latin1' : 'utf8');
+        resolve(/html/i.test(type) ? toText(body) : body);
+      });
+      res.on('error', reject);
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml' };
 const zipped = new Map();
 
@@ -110,6 +164,9 @@ export function createApp() {
         const [p] = parsePoints(url.searchParams.get('point'));
         if (!p) return json(400, { ok: false, error: 'point=lat,lon mangler' });
         try { return json(200, { ok: true, ...(await windNow(...p)) }); } catch { return json(502, { ok: false, error: 'Får ikke hentet nå-vind' }); }
+      }
+      if (url.pathname === '/api/page') {
+        try { return json(200, { ok: true, text: await pageText(url.searchParams.get('url')) }); } catch (err) { return json(502, { ok: false, error: `Får ikke lest siden: ${err.message}` }); }
       }
       if (url.pathname === '/api/forecast') {
         const pts = parsePoints(url.searchParams.get('points'));

@@ -4,9 +4,10 @@ import { makeField } from './wind.js';
 import { laylines, onLayline, makeShiftTracker, windTrend, windFromCloseHauled, startInfo } from './tactics.js';
 import { observedShift } from './shadow.js';
 import { trackRounding } from './rounding.js';
-import { parsePair, parseList, parseFile, toGpx } from './io.js';
+import { parsePair, parseFile, toGpx } from './io.js';
+import { readCourse } from './coursetext.js';
 
-const VERSION = '36.5.3';
+const VERSION = '36.6.0';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
@@ -177,7 +178,7 @@ function addMark(point, type = 'runding', name) {
 }
 function setCourse(points) {
   state.marks = points.map((p, i) => ({
-    lat: p.lat, lon: p.lon,
+    lat: p.lat, lon: p.lon, ...(p.side && { side: p.side }),
     type: i === 0 ? 'start' : i === points.length - 1 ? 'mål' : 'runding',
     name: p.name || (i === 0 ? 'Start' : i === points.length - 1 ? 'Mål' : `Bøye ${i}`),
   }));
@@ -613,10 +614,73 @@ $('searchBtn').onclick = async () => {
     box.append(b);
   }
 };
-$('importList').onclick = () => {
-  const pts = parseList($('coordList').value);
-  if (pts.length < 2) return alert('Fant ikke minst to punkter. Ett punkt per linje.');
-  setCourse(pts.map(([lat, lon]) => ({ lat, lon })));
+// ---------------------------------------------------------------- innlesing av bane (forhåndsvisning før den tas i bruk)
+let found = null, draft = [];
+const foundLayer = L.layerGroup().addTo(map);
+function showDraft() {
+  foundLayer.clearLayers();
+  $('foundList').innerHTML = '';
+  draft.forEach((m, i) => {
+    const li = document.createElement('li');
+    const name = document.createElement('input');
+    name.value = m.name;
+    name.title = `${m.lat.toFixed(5)}, ${m.lon.toFixed(5)}`;
+    name.onchange = () => { m.name = name.value.trim() || m.name; showDraft(); };
+    const button = (text, fn, disabled) => {
+      const b = document.createElement('button');
+      b.textContent = text; b.onclick = fn; b.disabled = !!disabled;
+      return b;
+    };
+    const sb = m.side === 'starboard';
+    const side = button(sb ? 'Styrbord' : 'Babord', () => { m.side = sb ? 'port' : 'starboard'; showDraft(); });
+    side.className = sb ? 'starboard' : 'port';
+    side.hidden = i === 0 || i === draft.length - 1;
+    li.append(name, side,
+      button('↑', () => { draft.splice(i - 1, 0, ...draft.splice(i, 1)); showDraft(); }, i === 0),
+      button('✕', () => { draft.splice(i, 1); showDraft(); }));
+    $('foundList').append(li);
+    L.circleMarker(ll(m), { radius: 8, color: '#38bdf8', fillOpacity: 0.7 }).bindTooltip(document.createTextNode(`${i + 1}. ${m.name}`), { permanent: true }).addTo(foundLayer);
+  });
+  $('useFound').disabled = draft.length < 2;
+}
+function pickDraft(i) {
+  const course = found.courses[i];
+  draft = (course ? course.points : found.marks).map(m => ({ ...m }));
+  $('foundNote').textContent = `Fant ${found.marks.length} punkter og ${found.courses.length} baner. Kontroller mot seilingsbestemmelsene.`
+    + (course?.missing.length ? ` Mangler posisjon for: ${course.missing.join(', ')}.` : '');
+  showDraft();
+  if (draft.length) map.fitBounds(draft.map(ll), { padding: [30, 30] });
+}
+function closeDraft() { found = null; draft = []; foundLayer.clearLayers(); $('found').hidden = true; }
+function readText(text) {
+  closeDraft();
+  found = readCourse(text);
+  if (!found.marks.length) return alert('Fant ingen koordinater i teksten.');
+  const select = $('foundCourse');
+  select.replaceChildren(...[...found.courses.map((c, i) => [i, c.name]), [-1, 'Alle punktene i rekkefølge']].map(([v, t]) => new Option(t, v)));
+  select.hidden = !found.courses.length;
+  $('found').hidden = false;
+  pickDraft(Number(select.value));
+}
+$('foundCourse').onchange = e => pickDraft(Number(e.target.value));
+$('importList').onclick = () => readText($('coordList').value);
+$('readUrl').onclick = async () => {
+  let url = $('courseUrl').value.trim();
+  if (!url) return;
+  if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
+  $('readUrl').disabled = true;
+  try {
+    const data = await (await fetch(`api/page?url=${encodeURIComponent(url)}`)).json();
+    if (!data.ok) throw new Error(data.error);
+    readText(data.text);
+  } catch (err) { alert(err.message); }
+  $('readUrl').disabled = false;
+};
+$('dropFound').onclick = closeDraft;
+$('useFound').onclick = () => {
+  if (state.marks.length && !confirm('Erstatte banen som ligger inne?')) return;
+  setCourse(draft);
+  closeDraft();
 };
 $('importFile').onchange = async e => {
   const file = e.target.files[0];

@@ -29,6 +29,9 @@ label{display:flex;flex-direction:column;gap:4px;font-size:.85rem;color:var(--mu
 label.check{flex-direction:row;align-items:center;font-size:1rem;color:var(--text)}
 label.check input{width:22px;height:22px}
 .file input{display:none}
+#foundList li{display:flex;gap:6px;margin:6px 0}
+#foundList input{flex:1;min-width:0}
+#courseUrl{flex:1;min-width:0}
 .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .grid2 input,.grid2 select{width:100%}
 .note{font-size:1.05rem;font-weight:600}

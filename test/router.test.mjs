@@ -1,3 +1,5 @@
+import { readCourse } from '../public/js/coursetext.js';
+import { isPublic, pageText } from '../server.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -214,4 +216,32 @@ test('halvferdig runding: bare punktene foran båten står igjen', () => {
   const all = roundingPoints(prev, mark, next, 'port');
   assert.ok(all.length >= 5); // babord mens banen går til høyre = nesten hel sirkel
   assert.ok(roundingPoints(prev, mark, next, 'port', 100).length < all.length);
+});
+
+test('banen leses fra tekst med koordinater', () => {
+  const { marks, courses } = readCourse(`Seilingsbestemmelser 2027
+Start  N 59° 51,000' Ø 010° 39,000'
+Merke 1: 59°52.500'N 010°40.200'E (babord)
+2 Langøyene 59 51 30 N, 10 43 12 E
+Merke 3  59°51'45"N 10°41'10"E styrbord
+Mål 59.85100, 10.65100
+Varselskudd kl 11 00, start 12 00
+Bane 1: Start - 1 - 3 (sb) - Mål
+Bane 2: Start - 1 - 9 - Mål`);
+  assert.equal(marks.length, 5);
+  const by = n => marks.find(m => m.name.startsWith(n));
+  assert.ok(Math.abs(by('Start').lat - 59.85) < 1e-6 && Math.abs(by('Start').lon - 10.65) < 1e-6);
+  assert.equal(by('Merke 1').side, 'port');
+  assert.equal(by('Merke 3').side, 'starboard');
+  assert.ok(Math.abs(by('Merke 3').lat - (59 + 51.75 / 60)) < 1e-6);
+  assert.equal(by('Mål').lon, 10.651);
+  assert.deepEqual(courses[0].points.map(p => p.side), [undefined, 'port', 'starboard', undefined]);
+  assert.deepEqual(courses[1].missing, ['9']);
+  assert.equal(readCourse('Start 12 00 10 30, resultat 1 23 4 56').marks.length, 0);
+});
+
+test('henting av nettside slipper ikke inn til interne adresser', async () => {
+  for (const ip of ['127.0.0.1', '10.1.2.3', '192.168.1.1', '169.254.169.254', '::1', 'fd00::1', '::ffff:127.0.0.1']) assert.equal(isPublic(ip), false, ip);
+  assert.equal(isPublic('93.184.216.34'), true);
+  for (const url of ['http://127.0.0.1/', 'http://[::1]/', 'file:///etc/passwd', 'http://localhost/', 'http://2130706433/']) await assert.rejects(pageText(url), url);
 });
