@@ -266,9 +266,9 @@ export function route(from, to, opts) {
   const margin = ctx.o.margin;
   let path = run(false), hard = false, reducedMargin = false, shallow = false;
   // Slakk aldri på dybden før et tett søk har fått prøve
-  if (!path) { hard = true; path = run(true); }
-  if (!path && margin > 0) { ctx.o.margin = 0; path = run(true); reducedMargin = !!path; }
-  if (!path && !ctx.o.shallowOk) { ctx.o.shallowOk = true; path = run(false); shallow = !!path; }
+  if (!path && !ctx.o.quick) { hard = true; path = run(true); } // quick: bare første søk (sidevalg i briefingen)
+  if (!path && !ctx.o.quick && margin > 0) { ctx.o.margin = 0; path = run(true); reducedMargin = !!path; }
+  if (!path && !ctx.o.quick && !ctx.o.shallowOk) { ctx.o.shallowOk = true; path = run(false); shallow = !!path; }
   if (!path) return { ok: false, reason: 'Fant ingen seilbar rute (land i veien eller for lite vind)' };
   return { ...describe(ctx, path, t0), reducedMargin, shallow, hard };
 }

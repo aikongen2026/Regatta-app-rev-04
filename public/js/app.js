@@ -1,5 +1,6 @@
 import { distance, bearing, destination, angDiff, norm, frame, vec, KN } from './geo.js';
 import { steady, evaluate, simulated, toCsv } from './sailtest.js';
+import { modelGap, windText } from './briefing.js';
 import { analyse, logCsv, addPoint, loadSession, removeSession, sessions } from './racelog.js';
 import { polarAt, POLARS } from './polar.js';
 import { makeField } from './wind.js';
@@ -12,7 +13,7 @@ import { setupCourseImage } from './courseimage.js';
 import { autoLayout, momentOf, trimPenalty, beamAt, LIMITS } from './crew.js';
 import { crewPolar, powerOf, BOAT } from './crewpolar.js';
 
-const VERSION = '36.15.1';
+const VERSION = '36.16.0';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
@@ -339,6 +340,7 @@ function drawWind() {
 
 // ---------------------------------------------------------------- bane
 function courseChanged() {
+  clearBrief();
   state.active = Math.min(state.active, Math.max(0, state.marks.length - 1));
   passState = {}; plans = []; planDirty = true;
   saveCourse(); drawCourse(); drawRoute();
@@ -407,10 +409,63 @@ async function refreshWeather(force = false) {
 function renderForecast() {
   const p = weather?.points?.[0];
   if (!p) return;
+  const second = new Map((p.alt || []).map(r => [r.t, `${r.ws.toFixed(1)} ${deg(r.wd)}`]));
   $('forecast').innerHTML = p.series.filter(r => r.t > Date.now() - 3600000).slice(0, 10).map(r =>
-    `<tr><td>${new Date(r.t).toLocaleTimeString('no', { hour: '2-digit', minute: '2-digit' })}</td><td>${r.ws.toFixed(1)}</td><td>${r.gust != null ? r.gust.toFixed(0) : '–'}</td><td>${deg(r.wd)}</td><td>${r.cs != null ? `${(r.cs / KN).toFixed(1)} mot ${deg(r.cd)}` : '–'}</td><td>${r.wh != null ? r.wh.toFixed(1) : '–'}</td></tr>`).join('');
-  $('forecastInfo').textContent = `${p.source}${p.sea ? '' : ' · ingen strøm/bølgedata her'} · hentet ${new Date(weather.t).toLocaleTimeString('no', { hour: '2-digit', minute: '2-digit' })}`;
+    `<tr><td>${new Date(r.t).toLocaleTimeString('no', { hour: '2-digit', minute: '2-digit' })}</td><td>${r.ws.toFixed(1)}</td><td>${r.gust != null ? r.gust.toFixed(0) : '–'}</td><td>${deg(r.wd)}</td><td>${r.cs != null ? `${(r.cs / KN).toFixed(1)} mot ${deg(r.cd)}` : '–'}</td><td>${r.wh != null ? r.wh.toFixed(1) : '–'}</td><td>${second.get(r.t) || '–'}</td></tr>`).join('');
+  const gap = modelGap(weather.points, p.lat, p.lon, Date.now() + 3600000);
+  const models = !gap ? '' : ` · om en time: modell 2 (DWD ICON) ${gap.disagree ? 'er UENIG' : 'er enig'} (${Math.round(Math.abs(gap.twd))}°, ${Math.abs(gap.tws * KN).toFixed(1)} m/s forskjell)`;
+  $('forecastInfo').textContent = `${p.source}${models}${p.sea ? '' : ' · ingen strøm/bølgedata her'} · hentet ${new Date(weather.t).toLocaleTimeString('no', { hour: '2-digit', minute: '2-digit' })}`;
 }
+
+// ---------------------------------------------------------------- banebriefing
+let briefWorker = null;
+const clockOf = t => new Date(t).toLocaleTimeString('no', { hour: '2-digit', minute: '2-digit' });
+
+function showBrief({ done, total, legs, second }) {
+  $('briefStatus').textContent = done < total ? `Regner … ${done} av ${total}. Tallene blir sikrere underveis.` : `Ferdig. ${total} beregninger${second ? '' : ' (den andre værmodellen mangler)'}.`;
+  const items = legs.map((l, i) => {
+    const head = `<b>${i + 1}. Til ${esc(l.name)}</b>`;
+    if (!l.ok) return `<li>${head}<br>${esc(l.reason)}</li>`;
+    const spread = l.slowest - l.fastest > 60 ? ` (${Math.round(l.fastest / 60)}–${Math.round(l.slowest / 60)})` : '';
+    const turns = [l.tacks && `Slag: ${l.tacks}`, l.gybes && `Jibber: ${l.gybes}`].filter(Boolean).join(' · ') || 'Ingen slag eller jibb';
+    const board = l.longTack ? ` · Lengste bord: ${l.longTack}${l.flips ? ' (snur ved 10° dreining)' : ''}` : '';
+    const gain = l.safe && l.gain ? `, ca. ${Math.round(l.gain)} s` : '';
+    return `<li>${head} · ${l.type} · ${deg(l.course)} · ${(l.meters / 1852).toFixed(1).replace('.', ',')} nm<br>
+      Vind ${windText(l.tws, l.twd)} · ca. ${Math.round(l.seconds / 60)} min${spread} · ved merket ${clockOf(l.eta)}<br>
+      ${turns}${board}<br>Seil: ${esc(l.sail)}<br><b class="${l.safe ? 'safe' : ''}">Trygg side: ${esc(l.verdict)}${gain}</b></li>`;
+  });
+  $('briefResult').innerHTML = `<ul class="brief">${items.join('')}</ul>`;
+}
+
+function clearBrief() {
+  briefWorker?.terminate(); briefWorker = null;
+  $('briefResult').innerHTML = ''; $('briefStatus').textContent = '';
+}
+
+$('briefRun').onclick = async () => {
+  if (state.marks.length < 2) return alert('Legg inn en bane først.');
+  clearBrief();
+  $('briefStatus').textContent = 'Henter vind …';
+  await refreshWeather(true);
+  if (!weather?.points?.length) { $('briefStatus').textContent = 'Får ikke hentet værvarsel.'; return; }
+  const t0 = Date.parse($('briefTime').value) || timerEnd || Date.now();
+  const last = weather.points[0].series.at(-1).t;
+  if (t0 > last) { $('briefStatus').textContent = `Varselet rekker bare til ${new Date(last).toLocaleString('no', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}. Velg en tidligere starttid.`; return; }
+  const { pin, boat } = state.line;
+  const start = pin && boat ? [(pin[0] + boat[0]) / 2, (pin[1] + boat[1]) / 2] : ll(state.marks[0]);
+  const legs = state.marks.slice(1).map((m, i) => ({ name: m.name, mark: ll(m), round: roundingFor(i + 1) }));
+  briefWorker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }); // egen tråd, så ruten underveis ikke stopper
+  briefWorker.onmessage = ({ data }) => {
+    if (data.error) { $('briefStatus').textContent = `Kunne ikke lage briefing: ${data.error}`; return; }
+    showBrief(data);
+    if (data.done === data.total) { briefWorker.terminate(); briefWorker = null; }
+  };
+  $('briefStatus').textContent = 'Regner … dette kan ta et minutt.';
+  briefWorker.postMessage({ briefing: {
+    points: weather.points, obs: t0 - Date.now() < 30 * 60000 ? activeObs() : null, start, legs, t0,
+    opts: { polar: polarSpec(), sails: settings.polar, performance: settings.performance / 100, tackPenalty: settings.tackPenalty, gybePenalty: settings.gybePenalty, margin: settings.margin, shadow: settings.shadow },
+  } });
+};
 
 // ---------------------------------------------------------------- ruting
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
@@ -849,6 +904,8 @@ function render() {
   $('iWindSrc').textContent = !s ? '' : settings.windSource === 'boat'
     ? (o && age < 90 ? `Båtmåler ${age} min siden` : 'Båtmåler: ingen måling')
     : o ? `Hentet, ${age} min gammel${gust}` : `Varsel${gust}`;
+  const here = pos || activeMark() || state.marks[0];
+  if (s && here && modelGap(weather?.points, here.lat, here.lon, Date.now())?.disagree) $('iWindSrc').textContent += ' · modellene uenige';
   const cur = s ? Math.hypot(...s.cur) : 0;
   $('iCur').textContent = s ? `${(cur / KN).toFixed(1)} kn` : '–';
   const shift = state.shift;

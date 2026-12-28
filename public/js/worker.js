@@ -5,6 +5,7 @@ import { makeLand, OPEN_WATER } from './land.js';
 import { destination, distance } from './geo.js';
 import { makeShadow, adjustField } from './shadow.js';
 import { roundingPoints, appendRounding } from './rounding.js';
+import { courseRun, assess, shifted, altField, SCENARIOS } from './briefing.js';
 
 const json = url => fetch(url).then(r => r.json());
 const landReady = Promise.all([json('../data/coast.json'), json('../data/depth.json').catch(() => null)])
@@ -20,6 +21,26 @@ function ahead(land, from, cog, reach) {
 
 let shadow = null;
 
+// Banebriefing: hele banen regnet med varselet, med endret vind og med den andre modellen
+async function brief({ points, obs, start, legs, t0, opts }) {
+  try {
+    const land = await landReady;
+    const main = makeField(points, obs), other = altField(points);
+    if (!main) throw new Error('Mangler vinddata');
+    if (opts.shadow) shadow ??= makeShadow(land);
+    const wrap = f => adjustField(f, { shadow: opts.shadow ? shadow : null });
+    const scenarios = SCENARIOS.map(s => ({ ...s, field: s.id === 'base' ? wrap(main) : shifted(wrap(main), s) }));
+    if (other) scenarios.push({ id: 'icon', name: 'DWD ICON', field: wrap(other) });
+    const runs = [];
+    for (const s of scenarios) {
+      runs.push({ id: s.id, name: s.name, legs: courseRun({ start, legs, field: s.field, land, opts, t0 }) });
+      self.postMessage({ done: runs.length, total: scenarios.length, legs: assess(runs), runs, second: !!other });
+    }
+  } catch (err) {
+    self.postMessage({ error: err.message });
+  }
+}
+
 self.onmessage = async ({ data }) => {
   if (data.probe) {
     const land = await landReady;
@@ -29,6 +50,7 @@ self.onmessage = async ({ data }) => {
     self.postMessage({ probe: { here, distance: here ? null : ahead(land, from, cog, reach) } });
     return;
   }
+  if (data.briefing) return brief(data.briefing);
   const { id, from, legs, rounds = [], points, obs, opts, previous } = data;
   try {
     const land = await landReady;

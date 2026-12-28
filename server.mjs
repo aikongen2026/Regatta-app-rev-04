@@ -1,6 +1,6 @@
 // Statisk app + værproxy. Ruting skjer i appen, ikke her.
 // Vind: MET Norway (locationforecast). Strøm/bølger: MET Norway (oceanforecast).
-// Open-Meteo brukes bare hvis MET ikke svarer.
+// Open-Meteo gir en andre modell (DWD ICON) til sammenligning, og er reserve hvis MET ikke svarer.
 import { createServer, request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { lookup } from 'node:dns';
@@ -11,10 +11,10 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { imageEnabled, readCourseImage } from './courseimage.mjs';
 
-export const VERSION = '36.15.1';
+export const VERSION = '36.16.0';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const UA = process.env.MET_USER_AGENT || `RegattaApp/${VERSION}`;
-const HOURS = 30;
+const HOURS = 48; // så en banebriefing kan lages dagen før
 
 const cache = new Map();
 async function getJson(url, ttlMs = 10 * 60000) {
@@ -54,10 +54,11 @@ async function metSea(lat, lon) {
   }));
 }
 
-async function openMeteoWind(lat, lon) {
-  const d = await getJson(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m&wind_speed_unit=ms&timeformat=unixtime&forecast_days=2`);
+async function openMeteoWind(lat, lon, model = '') {
+  const d = await getJson(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m&wind_speed_unit=ms&timeformat=unixtime&forecast_days=3${model && `&models=${model}`}`, model ? 30 * 60000 : undefined);
   const h = d.hourly;
-  return within(h.time.map((t, i) => ({ t: t * 1000, ws: h.wind_speed_10m[i], wd: h.wind_direction_10m[i], gust: h.wind_gusts_10m[i] })));
+  return within(h.time.map((t, i) => ({ t: t * 1000, ws: h.wind_speed_10m[i], wd: h.wind_direction_10m[i], gust: h.wind_gusts_10m[i] }))
+    .filter(r => Number.isFinite(r.ws) && Number.isFinite(r.wd)));
 }
 
 function mergeSea(wind, sea) {
@@ -71,6 +72,8 @@ function mergeSea(wind, sea) {
 }
 
 export async function forecastFor(lat, lon) {
+  // Den andre modellen må velges eksplisitt: Open-Meteos standard bruker METs egen modell i Norge
+  const second = openMeteoWind(lat, lon, 'icon_seamless').catch(() => []);
   let wind, source = 'MET Norway';
   try {
     wind = await metWind(lat, lon);
@@ -81,7 +84,8 @@ export async function forecastFor(lat, lon) {
   }
   let sea = [];
   try { sea = await metSea(lat, lon); } catch { /* innaskjærs uten hav-modell */ }
-  return { lat: Number(lat), lon: Number(lon), source, sea: sea.length > 0, series: mergeSea(wind, sea) };
+  const alt = await second;
+  return { lat: Number(lat), lon: Number(lon), source, sea: sea.length > 0, series: mergeSea(wind, sea), ...(alt.length && { alt: mergeSea(alt, sea) }) };
 }
 
 /** Vinden akkurat nå (MET nowcast, oppdateres ca. hvert 5. minutt). Modell justert med målinger. */

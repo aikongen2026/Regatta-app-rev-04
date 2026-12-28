@@ -100,6 +100,14 @@
         <dt>Tid til linjen</dt><dd id="sTtl">–</dd>
         <dt>Tid å brenne</dt><dd id="sBurn">–</dd>
       </dl>
+      <h3>Banebriefing</h3>
+      <div class="row">
+        <label>Starttid<input id="briefTime" type="datetime-local"></label>
+        <button id="briefRun" type="button" class="primary">Lag briefing</button>
+      </div>
+      <p id="briefStatus" class="note"></p>
+      <div id="briefResult"></div>
+      <p class="muted">Hele banen regnes med varselet, med vinden 10° til hver side, 20 % svakere og sterkere, og med modellen DWD ICON (<a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a>, CC BY 4.0). Trygg side sier hva som lønner seg i beregningene, ikke hva som skjer på banen.</p>
     </section>
 
     <section data-tab="bane" hidden>
@@ -182,7 +190,7 @@
       </div>
       <p id="obsInfo" class="note"></p>
       <h3>Varsel de neste timene</h3>
-      <table><thead><tr><th>Kl.</th><th>Vind m/s</th><th>Kast</th><th>Fra</th><th>Strøm kn</th><th>Bølge m</th></tr></thead><tbody id="forecast"></tbody></table>
+      <table><thead><tr><th>Kl.</th><th>Vind m/s</th><th>Kast</th><th>Fra</th><th>Strøm kn</th><th>Bølge m</th><th>ICON m/s</th></tr></thead><tbody id="forecast"></tbody></table>
       <p id="forecastInfo" class="muted"></p>
     </section>
 
