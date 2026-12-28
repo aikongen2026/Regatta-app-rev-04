@@ -204,6 +204,25 @@
         <label>Tempo<select id="demoRate"><option value="1">1×</option><option value="3">3×</option><option value="5" selected>5×</option><option value="7">7×</option><option value="10">10×</option></select></label>
         <button id="demoCourse">Legg inn Hankø-bane</button>
       </div>
+      <h3>Seiltest (kryss)</h3>
+      <div class="row">
+        <label>Seil A<input id="testNameA" maxlength="30"></label>
+        <label>Seil B<input id="testNameB" maxlength="30"></label>
+      </div>
+      <div class="row">
+        <button id="testA" type="button">Start A</button>
+        <button id="testB" type="button">Start B</button>
+        <button id="testStop" type="button" disabled>Stopp løp</button>
+      </div>
+      <p id="testStatus" class="note"></p>
+      <label>Merknad til løpet (skjøtepunkt, ror, sjø)<input id="testNote" maxlength="200"></label>
+      <div id="testResult"></div>
+      <div class="row">
+        <button id="testExport" type="button">Last ned testdata</button>
+        <button id="testUndo" type="button">Slett siste løp</button>
+        <button id="testClear" type="button">Slett alt</button>
+      </div>
+      <p class="muted">Seil 5 min på hver hals i hvert løp, A og B annenhver gang, minst to løp med hvert seil. Første minutt og 40 s etter slag telles ikke. Farten er GPS-fart, så strøm er med.</p>
       <h3>Logg</h3>
       <div class="row">
         <button id="exportTrack">Last ned seilt spor</button>

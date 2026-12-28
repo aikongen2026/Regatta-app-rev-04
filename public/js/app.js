@@ -1,4 +1,5 @@
 import { distance, bearing, destination, angDiff, norm, frame, vec, KN } from './geo.js';
+import { steady, compare, toCsv } from './sailtest.js';
 import { polarAt, POLARS } from './polar.js';
 import { makeField } from './wind.js';
 import { laylines, onLayline, makeShiftTracker, windTrend, windFromCloseHauled, startInfo } from './tactics.js';
@@ -10,7 +11,7 @@ import { setupCourseImage } from './courseimage.js';
 import { autoLayout, momentOf, trimPenalty, beamAt, LIMITS } from './crew.js';
 import { crewPolar, powerOf, BOAT } from './crewpolar.js';
 
-const VERSION = '36.12.0';
+const VERSION = '36.13.0';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
@@ -452,6 +453,70 @@ function currentTack(s = sampleHere()) {
   return Math.abs(twa) < 8 || Math.abs(twa) > 176 ? 0 : twa >= 0 ? -1 : 1;
 }
 
+// ---------------------------------------------------------------- seiltest
+const test = { names: ['Genoa 23,81', 'Genoa 20,92'], runs: [], active: false, ...load('sailtest') };
+const saveTest = () => save('sailtest', test);
+const fix = (v, d = 1) => v == null ? '–' : v.toFixed(d).replace('.', ',');
+
+function logSailTest(next, s, tack) {
+  const run = test.active && test.runs[test.runs.length - 1];
+  if (!run || !s || next.source === 'manual') return;
+  const last = run.samples[run.samples.length - 1];
+  if (last && next.t - last[0] < 900) return;
+  run.samples.push([Math.round(next.t), +(next.sog / KN).toFixed(2), Math.round(next.cog), Math.round(norm(s.twd)), +s.tws.toFixed(1), tack]);
+  if (run.samples.length % 10 === 0) saveTest();
+  renderSailTest();
+}
+
+function renderSailTest() {
+  const run = test.active && test.runs[test.runs.length - 1];
+  $('testA').disabled = $('testB').disabled = !!run;
+  $('testStop').disabled = !run;
+  $('testA').textContent = `Start A: ${test.names[0]}`;
+  $('testB').textContent = `Start B: ${test.names[1]}`;
+  if (run) {
+    const s = run.samples, minutes = s.length > 1 ? (s[s.length - 1][0] - s[0][0]) / 60000 : 0;
+    const good = steady(s), count = side => good.filter(p => p[5] === side).length;
+    $('testStatus').textContent = `Logger ${test.names[run.sail]}: ${fix(minutes)} min. Gyldige punkter: styrbord ${count(1)}, babord ${count(-1)} (minst 30 på hver).`;
+  } else $('testStatus').textContent = `${test.runs.length} løp lagret.`;
+  if (run && run.samples.length % 5) return; // tabellen trenger ikke oppdateres hvert sekund
+  const r = compare(test.runs), [a, b] = r.sails;
+  const row = (label, get, d) => `<tr><th>${label}</th><td>${fix(get(a), d)}</td><td>${fix(get(b), d)}</td></tr>`;
+  const head = `<tr><th></th><th>A</th><th>B</th></tr>`;
+  $('testResult').innerHTML = !test.runs.length ? '' : `<table><thead>${head}</thead><tbody>
+    ${row('Løp', x => x.runs, 0)}
+    ${row('VMG styrbord', x => x.tacks[1]?.vmg, 2)}${row('VMG babord', x => x.tacks[-1]?.vmg, 2)}
+    ${row('VMG snitt (kn)', x => x.vmg, 2)}${row('Fart (kn)', x => x.sog, 2)}
+    ${row('Vind (kn)', x => x.tws)}${row('Slag til 90 % (s)', x => x.tackTime, 0)}
+    </tbody></table>
+    <p><b>${r.diff == null ? '' : `A er ${fix(Math.abs(r.diff))} % ${r.diff >= 0 ? 'bedre' : 'dårligere'} enn B på VMG. `}${r.verdict}</b></p>`;
+}
+
+function startSailTest(sail) {
+  if (gpsWatch == null && !demoTimer) startGps();
+  test.runs.push({ sail, note: '', samples: [] });
+  test.active = true; $('testNote').value = '';
+  keepAwake(); saveTest(); renderSailTest();
+}
+$('testA').onclick = () => startSailTest(0);
+$('testB').onclick = () => startSailTest(1);
+$('testStop').onclick = () => {
+  const run = test.runs[test.runs.length - 1];
+  test.active = false;
+  if (run && !run.samples.length) test.runs.pop();
+  saveTest(); renderSailTest();
+};
+$('testNote').oninput = () => { const run = test.runs[test.runs.length - 1]; if (run) { run.note = $('testNote').value; saveTest(); } };
+['testNameA', 'testNameB'].forEach((id, i) => {
+  $(id).value = test.names[i];
+  $(id).onchange = () => { test.names[i] = $(id).value.trim() || `Seil ${'AB'[i]}`; saveTest(); renderSailTest(); };
+});
+$('testExport').onclick = () => test.runs.length && download(`seiltest-${new Date().toISOString().slice(0, 10)}.csv`, '\ufeff' + toCsv(test));
+$('testUndo').onclick = () => { if (test.runs.length && confirm('Slette siste løp?')) { test.runs.pop(); test.active = false; saveTest(); renderSailTest(); } };
+$('testClear').onclick = () => { if (confirm('Slette alle testløp?')) { test.runs = []; test.active = false; saveTest(); renderSailTest(); } };
+$('testNote').value = test.runs[test.runs.length - 1]?.note || '';
+renderSailTest();
+
 function onPosition(next) {
   const prev = pos;
   pos = next;
@@ -473,6 +538,7 @@ function onPosition(next) {
     if (lastTack && pos.source !== 'manual' && settings.crew > 0) flashCrew();
     lastTack = tack; planDirty = true; spoken = {};
   }
+  logSailTest(next, s, tack);
   if (s && tack && Math.abs(angDiff(pos.cog, s.twd)) < 65) state.shift = shifts.add(next.t, pos.cog, tack);
   else state.shift = null;
   if (pos.source !== 'manual' && pos.source !== 'demo') windShift = observedShift(next.t, state.shift, tack) ?? (windShift && next.t - windShift.t < 15 * 60000 ? windShift : null);
