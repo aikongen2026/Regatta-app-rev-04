@@ -11,9 +11,10 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { imageEnabled, readCourseImage } from './courseimage.mjs';
 
-export const VERSION = '36.17.1';
+export const VERSION = '36.18.0';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const UA = process.env.MET_USER_AGENT || `RegattaApp/${VERSION}`;
+const MET_CACHE = 30 * 60000; // MET ber om minst 30 min mellom like oppslag i Norden
 const HOURS = 48; // så en banebriefing kan lages dagen før
 
 const cache = new Map();
@@ -37,7 +38,7 @@ async function getJson(url, ttlMs = 10 * 60000, headers = {}) {
 const within = series => series.filter(r => r.t > Date.now() - 2 * 3600000 && r.t < Date.now() + HOURS * 3600000);
 
 async function metWind(lat, lon) {
-  const d = await getJson(`https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=${lat}&lon=${lon}`);
+  const d = await getJson(`https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=${lat}&lon=${lon}`, MET_CACHE);
   return within(d.properties.timeseries.map(r => ({
     t: Date.parse(r.time),
     ws: r.data.instant.details.wind_speed,
@@ -47,7 +48,7 @@ async function metWind(lat, lon) {
 }
 
 async function metSea(lat, lon) {
-  const d = await getJson(`https://api.met.no/weatherapi/oceanforecast/2.0/complete?lat=${lat}&lon=${lon}`);
+  const d = await getJson(`https://api.met.no/weatherapi/oceanforecast/2.0/complete?lat=${lat}&lon=${lon}`, MET_CACHE);
   return within(d.properties.timeseries.map(r => {
     const x = r.data.instant.details;
     return { t: Date.parse(r.time), cs: x.sea_water_speed, cd: x.sea_water_to_direction, wh: x.sea_surface_wave_height, wfrom: x.sea_surface_wave_from_direction };
@@ -118,9 +119,14 @@ export function latestWind(sources, observations) {
 export async function stationsNear(lat, lon) {
   const auth = { Authorization: `Basic ${Buffer.from(`${process.env.FROST_CLIENT_ID}:`).toString('base64')}` };
   const sources = await getJson(`https://frost.met.no/sources/v0.jsonld?types=SensorSystem&geometry=${encodeURIComponent(`nearest(POINT(${lon} ${lat}))`)}&nearestmaxcount=20`, 24 * 3600000, auth);
+  // Færder fyr er en åpen referanse for banen ved Hankø, og tas med selv om andre ligger nærmere
+  const extra = sources.data.some(x => x.id === 'SN27500') ? null
+    : await getJson('https://frost.met.no/sources/v0.jsonld?ids=SN27500', 24 * 3600000, auth).catch(() => null);
+  const all = { data: [...sources.data, ...(extra?.data || [])] };
   const elements = 'wind_speed,wind_from_direction,max(wind_speed_of_gust PT10M),max(wind_speed_of_gust PT1H)';
-  const obs = await getJson(`https://frost.met.no/observations/v0.jsonld?sources=${sources.data.map(x => x.id).join(',')}&referencetime=latest&maxage=PT3H&elements=${encodeURIComponent(elements)}`, 4 * 60000, auth);
-  return latestWind(sources, obs).slice(0, 5);
+  const obs = await getJson(`https://frost.met.no/observations/v0.jsonld?sources=${all.data.map(x => x.id).join(',')}&referencetime=latest&maxage=PT3H&elements=${encodeURIComponent(elements)}`, 4 * 60000, auth);
+  const list = latestWind(all, obs), near = list.slice(0, 5);
+  return [...near, ...list.slice(5).filter(x => x.id === 'SN27500')];
 }
 
 export function parsePoints(q) {

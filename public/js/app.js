@@ -1,4 +1,7 @@
 import { distance, bearing, destination, angDiff, norm, frame, vec, KN } from './geo.js';
+import { makeShadow } from './shadow.js';
+import { adjustField } from './shadow.js';
+import { makeLand } from './land.js';
 import { steady, evaluate, simulated, toCsv } from './sailtest.js';
 import { modelGap, windText, secondModelUrl, addSecond } from './briefing.js';
 import { analyse, logCsv, addPoint, loadSession, removeSession, sessions } from './racelog.js';
@@ -13,7 +16,7 @@ import { setupCourseImage } from './courseimage.js';
 import { autoLayout, momentOf, trimPenalty, beamAt, LIMITS } from './crew.js';
 import { crewPolar, powerOf, BOAT } from './crewpolar.js';
 
-const VERSION = '36.17.1';
+const VERSION = '36.18.0';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
@@ -51,8 +54,17 @@ const stationObs = () => {
   return s ? { t: s.t, lat: s.lat, lon: s.lon, tws: s.ws / KN, twd: s.wd, name: s.name } : null;
 };
 const activeObs = () => settings.windSource === 'boat' ? obs : settings.windSource === 'station' ? stationObs() : live && Date.now() - live.t < 30 * 60000 ? live : null;
-const field = () => makeField(weather?.points, activeObs());
-const sampleHere = (t = Date.now()) => {
+// Samme vindfelt på skjermen som i ruten: varsel/måling + vindskygge bak land + skift fra egen kurs
+let screenShadow = null;
+Promise.all([fetch('data/coast.json').then(r => r.json()), fetch('data/depth.json').then(r => r.json()).catch(() => null)])
+  .then(([coast, depth]) => { screenShadow = makeShadow(makeLand(coast, depth)); }).catch(() => { /* uten kystlinje: ingen skygge */ });
+const field = () => {
+  const f = makeField(weather?.points, activeObs());
+  return f && adjustField(f, { shadow: settings.shadow ? screenShadow : null, shift: settings.autoShift ? windShift : null });
+};
+// Simulatoren har sin egen klokke
+const nowMs = () => pos?.source === 'demo' ? pos.t : Date.now();
+const sampleHere = (t = nowMs()) => {
   const f = field(), p = pos || activeMark() || state.marks[0];
   return f && p ? f.sample(p.lat, p.lon, t) : null;
 };
@@ -337,7 +349,7 @@ function drawWind() {
   const b = map.getBounds();
   for (const fy of [0.25, 0.7]) for (const fx of [0.2, 0.55, 0.85]) {
     const at = [b.getSouth() + (b.getNorth() - b.getSouth()) * fy, b.getWest() + (b.getEast() - b.getWest()) * fx];
-    const s = f.sample(at[0], at[1], Date.now());
+    const s = f.sample(at[0], at[1], nowMs());
     const cur = Math.hypot(...s.cur);
     const curHtml = cur > 0.05 ? `<div style="color:#38bdf8;transform:rotate(${Math.atan2(s.cur[0], s.cur[1]) * 180 / Math.PI}deg)">⇡</div>` : '';
     label(at, `<div style="transform:rotate(${s.twd + 180}deg)">↑</div><small>${(s.tws * KN).toFixed(0)} m/s</small>${curHtml}`, 'windmark', [40, 56]).addTo(windLayer);
@@ -511,7 +523,7 @@ function requestPlan() {
   const next = settings.showNext ? state.marks[state.active + 1] : null;
   sentTack = currentTack();
   worker.postMessage({
-    id: ++planId, from: ll(pos), legs: [ll(mark), ...(next ? [ll(next)] : [])],
+    id: ++planId, now: nowMs(), from: ll(pos), legs: [ll(mark), ...(next ? [ll(next)] : [])],
     rounds: [roundingFor(state.active) && { ...roundingFor(state.active), done: passState.done }, ...(next ? [roundingFor(state.active + 1)] : [])],
     points: weather?.points, obs: activeObs(),
     opts: { polar: polarSpec(), performance: settings.performance / 100, tackPenalty: settings.tackPenalty, gybePenalty: settings.gybePenalty, margin: settings.margin, tack: sentTack, shadow: settings.shadow, shift: settings.autoShift ? windShift : null },
@@ -636,7 +648,8 @@ function logPoint(next) {
   if (next.t - logSession.last < 900) return;
   logSession.last = next.t;
   save('logSession', logSession);
-  const s = sampleHere(next.t), mark = activeMark();
+  // Loggen bruker vinden uten skygge og skift, så prosent av polar ikke avhenger av de grove tilleggene
+  const s = makeField(weather?.points, activeObs())?.sample(next.lat, next.lon, next.t), mark = activeMark();
   addPoint({
     s: logSession.id, t: Math.round(next.t), lat: next.lat, lon: next.lon, sog: next.sog, cog: next.cog,
     twd: s ? norm(s.twd) : null, tws: s ? s.tws : null, ce: s ? s.cur[0] : 0, cn: s ? s.cur[1] : 0,
@@ -878,7 +891,7 @@ function renderCommand(s) {
   }
   if (turn) {
     const d = distance(ll(pos), ll(turn));
-    const secs = moving ? d / pos.sog : (turn.t - Date.now()) / 1000;
+    const secs = moving ? d / pos.sog : (turn.t - nowMs()) / 1000;
     const sub = `${meters(d)} igjen · ny kurs ${deg(turn.heading)}`;
     if (moving && secs < 8) { sayOnce('now', `${turn.type} nå`); return command(`${turn.type} NÅ`, sub, 'now'); }
     if (moving && secs < 35) { sayOnce('soon', `Klar til ${turn.type === 'SLÅ' ? 'slag' : 'jibb'} om ${Math.round(secs / 5) * 5} sekunder`); return command(`${turn.type} om ${clock(secs)}`, sub, 'soon'); }

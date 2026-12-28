@@ -51,7 +51,7 @@ self.onmessage = async ({ data }) => {
     return;
   }
   if (data.briefing) return brief(data.briefing);
-  const { id, from, legs, rounds = [], points, obs, opts, previous } = data;
+  const { id, now, from, legs, rounds = [], points, obs, opts, previous } = data;
   try {
     const land = await landReady;
     const forecast = makeField(points, obs);
@@ -59,7 +59,7 @@ self.onmessage = async ({ data }) => {
     if (opts.shadow) shadow ??= makeShadow(land);
     const field = adjustField(forecast, { shadow: opts.shadow ? shadow : null, shift: opts.shift });
     const results = [];
-    let at = from, t0 = Date.now(), tack = opts.tack || 0;
+    let at = from, t0 = now ?? Date.now(), tack = opts.tack || 0;
     for (let i = 0; i < legs.length; i++) {
       const base = { ...opts, field, land, t0, tack, compareTacks: i === 0 };
       // Skal merket rundes, seiler vi til første rundingspunkt og så rundt bøyen
