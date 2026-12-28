@@ -22,6 +22,8 @@ test('seiltest: sammenligning og konklusjon', () => {
   assert.ok(Math.abs(r.diff - 4) < 0.01);
   assert.match(r.verdict, /Tydelig/);
   assert.match(compare([run(0, 5.2), run(1, 5)]).verdict, /to løp/);
+  // stort sprik mellom løpene: 2 % i snitt er ikke nok
+  assert.match(compare([run(0, 5.3), run(1, 5), run(0, 4.9), run(1, 5)]).verdict, /Ikke sikker/);
   assert.equal(compare([run(0, 5)]).diff, null);
   assert.equal(toCsv({ names: ['A', 'B'], runs: [run(0, 5)] }).split('\r\n').length, 601);
 });
