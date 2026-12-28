@@ -1,5 +1,6 @@
 import { distance, bearing, destination, angDiff, norm, frame, vec, KN } from './geo.js';
 import { steady, compare, toCsv } from './sailtest.js';
+import { analyse, logCsv, addPoint, loadSession, removeSession, sessions } from './racelog.js';
 import { polarAt, POLARS } from './polar.js';
 import { makeField } from './wind.js';
 import { laylines, onLayline, makeShiftTracker, windTrend, windFromCloseHauled, startInfo } from './tactics.js';
@@ -11,7 +12,7 @@ import { setupCourseImage } from './courseimage.js';
 import { autoLayout, momentOf, trimPenalty, beamAt, LIMITS } from './crew.js';
 import { crewPolar, powerOf, BOAT } from './crewpolar.js';
 
-const VERSION = '36.14.0';
+const VERSION = '36.15.0';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
@@ -524,6 +525,110 @@ $('testClear').onclick = () => { if (confirm('Slette alle testløp?')) { test.ru
 $('testNote').value = test.runs[test.runs.length - 1]?.note || '';
 renderSailTest();
 
+// ---------------------------------------------------------------- seilaslogg (hvert sekund)
+let logSession = load('logSession'), logFailed = false; // {id, last}
+let gravity = null, gravityAt = 0, heel = null;
+
+function onMotion(e) {
+  const a = e.accelerationIncludingGravity;
+  if (!a || a.x == null) return;
+  const now = performance.now(), k = gravity ? Math.min(1, (now - gravityAt) / 1000) : 1; // ca. 1 s demping mot bølger
+  const v = [a.x, a.y, a.z];
+  gravity = gravity ? gravity.map((g, i) => g + k * (v[i] - g)) : v;
+  gravityAt = now;
+  const zero = settings.heelZero;
+  if (!zero) return;
+  const c = (gravity[0] * zero[0] + gravity[1] * zero[1] + gravity[2] * zero[2]) / (Math.hypot(...gravity) * Math.hypot(...zero));
+  heel = Math.acos(Math.max(-1, Math.min(1, c))) * 180 / Math.PI;
+}
+async function startHeel() {
+  if (!window.DeviceMotionEvent) return false;
+  if (DeviceMotionEvent.requestPermission) { // iPhone/iPad spør om lov, og bare etter et trykk
+    try { if (await DeviceMotionEvent.requestPermission() !== 'granted') return false; } catch { return false; }
+  }
+  addEventListener('devicemotion', onMotion);
+  return true;
+}
+
+function logStatus() {
+  const tilt = !settings.heelZero ? 'av' : heel == null ? 'venter på sensor' : `${Math.round(heel)}°`;
+  $('logStatus').textContent = logFailed ? 'Kan ikke lagre loggen i denne nettleseren (privat modus eller fullt lager).'
+    : `Logger hvert sekund når GPS eller simulator går. Krengning: ${tilt}.`;
+}
+
+function logPoint(next) {
+  if (next.source !== 'gps' && next.source !== 'demo') return;
+  const kind = next.source === 'demo' ? 'd' : 'g';
+  if (!logSession || logSession.id[0] !== kind || next.t - logSession.last > 20 * 60000 || next.t < logSession.last - 60000) logSession = { id: kind + Math.round(next.t), last: 0 };
+  if (next.t - logSession.last < 900) return;
+  logSession.last = next.t;
+  save('logSession', logSession);
+  const s = sampleHere(next.t), mark = activeMark();
+  addPoint({
+    s: logSession.id, t: Math.round(next.t), lat: next.lat, lon: next.lon, sog: next.sog, cog: next.cog,
+    twd: s ? norm(s.twd) : null, tws: s ? s.tws : null, ce: s ? s.cur[0] : 0, cn: s ? s.cur[1] : 0,
+    leg: state.marks.length > 1 && mark ? state.active : -1, mark: mark?.name || '', polar: settings.polar,
+    heel: settings.heelZero && heel != null ? Math.round(heel * 10) / 10 : null, pre: !!(timerEnd && next.t < timerEnd),
+  }).then(() => { logFailed = false; }, () => { logFailed = true; logStatus(); });
+}
+
+const sessionName = id => new Date(Number(id.slice(1))).toLocaleString('nb-NO', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) + (id[0] === 'd' ? ' (simulator)' : '');
+const esc = text => String(text).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
+async function selectedLog() {
+  const id = $('logSession').value;
+  return id ? loadSession(id) : [];
+}
+
+async function showLog() {
+  logStatus();
+  try {
+    const ids = await sessions(), chosen = $('logSession').value;
+    $('logSession').replaceChildren(...ids.map(id => new Option(sessionName(id), id)));
+    if (ids.includes(chosen)) $('logSession').value = chosen;
+    const points = await selectedLog(), r = analyse(points);
+    const cell = (x, key) => x?.[key] == null ? '–' : `${Math.round(x[key])} %`;
+    const row = (name, d, own) => `<tr><th>${esc(name)}${own ? ' *' : ''}<br><small>${d.type} · ${Math.round(d.minutes)} min · ${Math.round(d.tws)} kn${d.heel == null ? '' : ` · ${Math.round(d.heel)}°`}</small></th>`
+      + `<td>${cell(d.port, 'pct')}</td><td>${cell(d.stb, 'pct')}</td><td><b>${cell(d.all, 'pct')}</b></td><td>${cell(d.all, 'vmg')}</td></tr>`;
+    $('logResult').innerHTML = !points.length ? '<p class="muted">Ingen logg ennå.</p>'
+      : !r.legs.length ? `<p class="muted">${points.length} punkter lagret. For lite jevn seiling til å regne prosent ennå.</p>`
+      : `<table><thead><tr><th>Bein</th><th>Babord</th><th>Styrbord</th><th>Samlet</th><th>VMG</th></tr></thead><tbody>
+        ${r.legs.map(l => row(l.name, l, l.own)).join('')}${r.totals.map(t => row(`Alt ${t.type}`, t)).join('')}
+        </tbody></table>`;
+  } catch { $('logResult').innerHTML = '<p class="muted">Fikk ikke lest loggen.</p>'; }
+}
+
+$('logSession').onchange = $('logRefresh').onclick = () => showLog();
+$('logExport').onclick = async () => {
+  const points = await selectedLog();
+  if (points.length) download(`logg-${new Date(points[0].t).toISOString().slice(0, 10)}.csv`, '\ufeff' + logCsv(points));
+};
+$('logDelete').onclick = async () => {
+  const id = $('logSession').value;
+  if (!id || !confirm(`Slette loggen for ${sessionName(id)}?`)) return;
+  await removeSession(id);
+  if (logSession?.id === id) logSession = null;
+  showLog();
+};
+$('heelZero').onclick = async () => {
+  if (!await startHeel()) return alert('Fikk ikke tilgang til krengningssensoren.');
+  gravity = null;
+  await new Promise(done => setTimeout(done, 1500));
+  if (!gravity) return alert('Fant ingen krengningssensor på denne enheten.');
+  settings.heelZero = [...gravity]; heel = 0;
+  save('settings', settings); logStatus();
+};
+$('heelOff').onclick = () => {
+  settings.heelZero = null; heel = null;
+  removeEventListener('devicemotion', onMotion);
+  save('settings', settings); logStatus();
+};
+if (settings.heelZero && window.DeviceMotionEvent) {
+  addEventListener('devicemotion', onMotion); // får data med en gang der det ikke kreves nytt samtykke
+  startHeel();
+}
+logStatus();
+
 function onPosition(next) {
   const prev = pos;
   pos = next;
@@ -546,6 +651,7 @@ function onPosition(next) {
     lastTack = tack; planDirty = true; spoken = {};
   }
   logSailTest(next, s, tack);
+  logPoint(next);
   if (s && tack && Math.abs(angDiff(pos.cog, s.twd)) < 65) state.shift = shifts.add(next.t, pos.cog, tack);
   else state.shift = null;
   if (pos.source !== 'manual' && pos.source !== 'demo') windShift = observedShift(next.t, state.shift, tack) ?? (windShift && next.t - windShift.t < 15 * 60000 ? windShift : null);
@@ -580,6 +686,7 @@ function stopGps() {
 function startGps() {
   if (!navigator.geolocation) return alert('Denne nettleseren støtter ikke GPS.');
   stopDemo(); stopGps(); keepAwake();
+  if (settings.heelZero) startHeel(); // iPhone krever et trykk for å gi sensortilgang på nytt
   pos = null; recent = []; windLog = []; shifts.reset();
   $('gps').textContent = 'Søker GPS…';
   gpsWatch = navigator.geolocation.watchPosition(({ coords, timestamp }) => {
@@ -614,6 +721,7 @@ function startDemo() {
   if (demoTimer) return stopDemo();
   if (state.marks.length < 2) return alert('Legg inn en bane først.');
   stopGps();
+  logSession = null; // ny simulering = ny logg
   const start = state.marks[0];
   pos = null; recent = []; plans = []; windLog = []; shifts.reset();
   track = track.filter(p => !p.demo); trackLine.setLatLngs(track.map(ll));
@@ -809,9 +917,13 @@ document.querySelectorAll('nav button').forEach(b => {
     document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
     document.querySelectorAll('section[data-tab]').forEach(x => { x.hidden = x.dataset.tab !== b.dataset.go; });
     window.scrollTo(0, 0);
+    if (b.dataset.go === 'mer') showLog();
   };
 });
-$('gps').onclick = () => (gpsWatch != null ? stopGps() : startGps());
+$('gps').onclick = () => {
+  if (gpsWatch != null) return stopGps();
+  startGps();
+};
 $('prevMark').onclick = () => setActive(state.active - 1);
 $('nextMark').onclick = () => setActive(state.active + 1);
 
@@ -968,7 +1080,10 @@ function download(name, text) {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 $('exportGpx').onclick = () => download('regatta-rute.gpx', toGpx({ marks: state.marks, route: plans.filter(p => p?.ok).flatMap(p => p.points) }));
-$('exportTrack').onclick = () => download(`seilas-${new Date().toISOString().slice(0, 10)}.gpx`, toGpx({ marks: state.marks, track }));
+$('exportTrack').onclick = async () => { // loggen har ett punkt i sekundet; kartsporet brukes bare uten logg
+  const logged = await selectedLog().catch(() => []), points = logged.length ? logged : track;
+  download(`seilas-${new Date(logged[0]?.t || Date.now()).toISOString().slice(0, 10)}.gpx`, toGpx({ marks: state.marks, track: points }));
+};
 $('clearTrack').onclick = () => { if (confirm('Slette det seilte sporet?')) { track = []; save('track', track); trackLine.setLatLngs([]); } };
 
 async function refreshLive() {
