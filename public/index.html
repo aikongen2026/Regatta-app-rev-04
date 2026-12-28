@@ -173,8 +173,8 @@
       <svg id="trendChart" viewBox="0 0 320 120"></svg>
       <p class="muted">Måles fra kursen din når du seiler bidevind med GPS på.</p>
       <h3>Vindkilde</h3>
-      <div class="row"><label>Bruk<select id="windSource"><option value="fetched">Hentet vinddata</option><option value="station">Målestasjon (MET)</option><option value="boat">Måler i båten</option></select></label></div>
-      <p class="muted">Hentet vind oppdateres hvert minutt (MET nå-vind, ikke en måler på stedet). Målestasjon bruker nærmeste stasjon, ofte bare oppdatert hver time. Måler i båten: foreløpig leser du av instrumentet og legger inn tallene under, eller bruker bidevind-knappene.</p>
+      <div class="row"><label>Bruk<select id="windSource"><option value="fetched">Hentet vinddata</option><option value="station">Målestasjon (MET)</option><option value="corrected">Varsel rettet mot fyrene</option><option value="boat">Måler i båten</option></select></label></div>
+      <p class="muted">Hentet vind oppdateres hvert minutt (MET nå-vind, ikke en måler på stedet). Målestasjon bruker nærmeste stasjon. «Rettet mot fyrene» legger avviket ved Strømtangen og Færder på varselet; det er ikke prøvd mot vind på banen ennå. Måler i båten: foreløpig leser du av instrumentet og legger inn tallene under, eller bruker bidevind-knappene.</p>
       <h3>Målt i nærheten</h3>
       <ul id="stations" class="brief"></ul>
       <p class="muted">Målinger fra MET (Frost, CC BY 4.0). En stasjon på land eller et fyr kan ha annen vind enn banen.</p>

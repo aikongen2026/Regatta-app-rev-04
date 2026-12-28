@@ -1,4 +1,4 @@
-import { distance, bearing, destination, angDiff, norm, frame, vec, KN } from './geo.js';
+import { distance, bearing, destination, angDiff, norm, frame, vec, KN, dirOf } from './geo.js';
 import { makeShadow } from './shadow.js';
 import { adjustField } from './shadow.js';
 import { makeLand } from './land.js';
@@ -6,7 +6,7 @@ import { steady, evaluate, simulated, toCsv } from './sailtest.js';
 import { modelGap, windText, secondModelUrl, addSecond } from './briefing.js';
 import { analyse, logCsv, addPoint, loadSession, removeSession, sessions } from './racelog.js';
 import { polarAt, POLARS } from './polar.js';
-import { makeField } from './wind.js';
+import { makeField, overWater, correctedObs, LIGHTHOUSES } from './wind.js';
 import { laylines, onLayline, makeShiftTracker, windTrend, windFromCloseHauled, startInfo } from './tactics.js';
 import { observedShift } from './shadow.js';
 import { trackRounding, extraTurn } from './rounding.js';
@@ -16,7 +16,7 @@ import { setupCourseImage } from './courseimage.js';
 import { autoLayout, momentOf, trimPenalty, beamAt, LIMITS } from './crew.js';
 import { crewPolar, powerOf, BOAT } from './crewpolar.js';
 
-const VERSION = '36.18.0';
+const VERSION = '36.19.0';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
@@ -53,7 +53,11 @@ const stationObs = () => {
   const s = stations.find(x => x.wd != null && Date.now() - x.t < 90 * 60000);
   return s ? { t: s.t, lat: s.lat, lon: s.lon, tws: s.ws / KN, twd: s.wd, name: s.name } : null;
 };
-const activeObs = () => settings.windSource === 'boat' ? obs : settings.windSource === 'station' ? stationObs() : live && Date.now() - live.t < 30 * 60000 ? live : null;
+const fixedObs = () => {
+  const p = pos || activeMark() || state.marks[0];
+  return p ? correctedObs(weather?.points, stations, p) : null;
+};
+const activeObs = () => settings.windSource === 'boat' ? obs : settings.windSource === 'station' ? stationObs() : settings.windSource === 'corrected' ? fixedObs() : live && Date.now() - live.t < 30 * 60000 ? live : null;
 // Samme vindfelt på skjermen som i ruten: varsel/måling + vindskygge bak land + skift fra egen kurs
 let screenShadow = null;
 Promise.all([fetch('data/coast.json').then(r => r.json()), fetch('data/depth.json').then(r => r.json()).catch(() => null)])
@@ -401,7 +405,10 @@ function weatherPoints() {
     if (i && distance(ll(course[i - 1]), ll(p)) > 1500) pts.push([(course[i - 1].lat + p.lat) / 2, (course[i - 1].lon + p.lon) / 2]);
     pts.push(ll(p));
   });
-  return pts.filter((p, i) => pts.findIndex(q => distance(p, q) < 500) === i).slice(0, 10);
+  const near = pts.filter((p, i) => pts.findIndex(q => distance(p, q) < 500) === i).slice(0, 10);
+  // Varsel også der fyrene står, så det kan sammenlignes med målingene
+  const lights = stations.filter(s => LIGHTHOUSES.includes(s.id) && distance([s.lat, s.lon], near[0]) < 60000);
+  return [...near, ...lights.map(s => [s.lat, s.lon]).filter(p => !near.some(q => distance(p, q) < 500))];
 }
 async function refreshWeather(force = false) {
   const pts = weatherPoints();
@@ -873,7 +880,7 @@ function renderCommand(s) {
   // Står vi på layline akkurat nå? Det overstyrer planen.
   if (moving && tack && distance(ll(pos), ll(mark)) > 60) {
     const twa = Math.abs(angDiff(pos.cog, s.twd));
-    const p = polarAt(polarSpec(), s.tws);
+    const p = polarAt(polarSpec(), overWater(s).tws);
     const upwindBoard = twa < p.beat + 15 && Math.abs(angDiff(bearing(ll(pos), ll(mark)), s.twd)) < 90;
     const downBoard = twa > p.gybe - 20 && Math.abs(angDiff(bearing(ll(pos), ll(mark)), s.twd)) > 90;
     if ((upwindBoard || downBoard) && onLayline(ll(pos), ll(mark), s, polarSpec(), tack, 0, settings.performance / 100)) {
@@ -912,7 +919,8 @@ function render() {
     // Fart gjennom vann ≈ fart over grunn minus strøm
     const v = vec(pos.cog, pos.sog);
     const stw = Math.hypot(v[0] - s.cur[0], v[1] - s.cur[1]) / KN;
-    const target = polarAt(polarSpec(), s.tws).target(angDiff(pos.cog, s.twd));
+    const wind = overWater(s);
+    const target = polarAt(polarSpec(), wind.tws).target(angDiff(dirOf(v[0] - s.cur[0], v[1] - s.cur[1]), wind.twd));
     if (target > 0.5) pct = `${Math.round((stw / target) * 100)} % av polar (${target.toFixed(1)})`;
   }
   $('iPct').textContent = pct;
@@ -926,6 +934,7 @@ function render() {
   const gust = s?.gust ? ` · kast ${(s.gust * KN).toFixed(0)}` : '';
   $('iWindSrc').textContent = !s ? '' : settings.windSource === 'boat'
     ? (o && age < 90 ? `Båtmåler ${age} min siden` : 'Båtmåler: ingen måling')
+    : settings.windSource === 'corrected' ? (o ? `Rettet mot fyr, ${age} min siden` : 'Ingen fersk fyrmåling: varsel')
     : settings.windSource === 'station' ? (o ? `${o.name}, ${age} min siden` : 'Ingen fersk måling: varsel')
     : o ? `Hentet, ${age} min gammel${gust}` : `Varsel${gust}`;
   const here = pos || activeMark() || state.marks[0];
@@ -1177,8 +1186,14 @@ $('exportTrack').onclick = async () => { // loggen har ett punkt i sekundet; kar
 $('clearTrack').onclick = () => { if (confirm('Slette det seilte sporet?')) { track = []; save('track', track); trackLine.setLatLngs([]); } };
 
 function renderStations() {
+  // Hva varselet sa samme sted og tid
+  const forecast = s => {
+    if (!weather?.points?.some(p => distance([s.lat, s.lon], [p.lat, p.lon]) < 1500)) return '';
+    const m = makeField(weather.points)?.sample(s.lat, s.lon, s.t);
+    return m ? `<br><small>Varselet sa ${(m.tws * KN).toFixed(1)} m/s fra ${deg(m.twd)}</small>` : '';
+  };
   $('stations').innerHTML = !stations.length ? `<li class="muted">${esc(stationError || 'Ingen ferske målinger')}</li>` : stations.map(s =>
-    `<li><b>${esc(s.name)}</b>${s.km != null ? ` · ${String(s.km).replace('.', ',')} km` : ''}<br>${s.ws.toFixed(1)} m/s${s.wd != null ? ` fra ${deg(s.wd)}` : ' (uten retning)'}${s.gust != null ? ` · kast ${s.gust.toFixed(0)}` : ''} · ${Math.round((Date.now() - s.t) / 60000)} min siden</li>`).join('');
+    `<li><b>${esc(s.name)}</b>${s.km != null ? ` · ${String(s.km).replace('.', ',')} km` : ''}<br>${s.ws.toFixed(1)} m/s${s.wd != null ? ` fra ${deg(s.wd)}` : ' (uten retning)'}${s.gust != null ? ` · kast ${s.gust.toFixed(0)}` : ''} · ${Math.round((Date.now() - s.t) / 60000)} min siden${LIGHTHOUSES.includes(s.id) ? forecast(s) : ''}</li>`).join('');
 }
 
 async function refreshStations() {
@@ -1187,7 +1202,8 @@ async function refreshStations() {
   try {
     const data = await (await fetch(`api/station?point=${p.lat.toFixed(3)},${p.lon.toFixed(3)}`)).json();
     if (data.ok) { stations = data.stations; stationError = ''; } else stationError = data.error;
-    if (settings.windSource === 'station') planDirty = true;
+    if (['station', 'corrected'].includes(settings.windSource)) planDirty = true;
+    if (data.ok) refreshWeather(); // hent varsel også ved fyrene, for sammenligning
   } catch { /* uten dekning: siste måling vises med alder */ }
   renderStations();
 }

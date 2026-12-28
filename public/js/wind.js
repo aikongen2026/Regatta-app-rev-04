@@ -73,3 +73,37 @@ export function makeField(points, obs = null) {
     },
   };
 }
+
+// Vinden slik seilene opplever den: luften målt mot vannet som flytter seg. Brukes mot polaren.
+export function overWater(s) {
+  const cur = s.cur || [0, 0];
+  if (!cur[0] && !cur[1]) return s;
+  const air = vec(s.twd + 180, s.tws * KN), x = air[0] - cur[0], y = air[1] - cur[1];
+  return { ...s, twd: norm(dirOf(x, y) + 180), tws: Math.hypot(x, y) / KN };
+}
+
+// Fyrene ved Hankø. Innlandsstasjoner brukes ikke, de har en annen vind enn banen.
+export const LIGHTHOUSES = ['SN17000', 'SN27500'];
+
+// Varselet rettet mot fyrene: avviket (måling minus varsel, samme sted og tid) legges på varselet ved båten.
+// Nærmeste fyr teller mest, virkningen avtar med avstanden, og avviket begrenses til 6 m/s.
+export function correctedObs(points, stations, at, now = Date.now()) {
+  const field = makeField(points);
+  if (!field) return null;
+  let weight = 0, x = 0, y = 0, newest = 0;
+  const used = [];
+  for (const s of stations || []) {
+    if (!LIGHTHOUSES.includes(s.id) || s.wd == null || now - s.t > 90 * 60000) continue;
+    if (!points.some(p => distance([s.lat, s.lon], [p.lat, p.lon]) < 1500)) continue; // uten varsel på stedet: ingen sammenligning
+    const model = field.sample(s.lat, s.lon, s.t), seen = vec(s.wd, s.ws / KN), said = vec(model.twd, model.tws);
+    const d = distance([at.lat, at.lon], [s.lat, s.lon]), w = 1 / (d + 2000) ** 2, reach = Math.exp(-d / 30000);
+    weight += w; x += (seen[0] - said[0]) * reach * w; y += (seen[1] - said[1]) * reach * w;
+    newest = Math.max(newest, s.t);
+    used.push(s.name);
+  }
+  if (!weight) return null;
+  const scale = Math.min(1, (6 / KN) / (Math.hypot(x, y) / weight || 1));
+  const base = field.sample(at.lat, at.lon, newest), b = vec(base.twd, base.tws);
+  const cx = b[0] + (x / weight) * scale, cy = b[1] + (y / weight) * scale;
+  return { t: newest, lat: at.lat, lon: at.lon, twd: dirOf(cx, cy), tws: Math.hypot(cx, cy), name: used.join(' og ') };
+}

@@ -3,6 +3,7 @@
 import { frame, angDiff, norm, dirOf, vec, rad, clamp, distance, KN } from './geo.js';
 import { polarAt, waveFactor } from './polar.js';
 import { OPEN_WATER } from './land.js';
+import { overWater } from './wind.js';
 
 export const DEFAULTS = { polar: 'orc', tackPenalty: 12, gybePenalty: 8, margin: 30, performance: 1 };
 
@@ -19,7 +20,7 @@ function context(start, field, opts) {
     let s = cache.get(key);
     if (!s) {
       const [lat, lon] = F.toLL(x, y);
-      s = field.sample(lat, lon, t);
+      s = overWater(field.sample(lat, lon, t)); // polaren gjelder vinden mot vannet
       s.polar = polarAt(o.polar, s.tws);
       cache.set(key, s);
     }
