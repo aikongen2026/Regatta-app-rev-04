@@ -4,14 +4,14 @@ import { polarAt, POLARS } from './polar.js';
 import { makeField } from './wind.js';
 import { laylines, onLayline, makeShiftTracker, windTrend, windFromCloseHauled, startInfo } from './tactics.js';
 import { observedShift } from './shadow.js';
-import { trackRounding } from './rounding.js';
+import { trackRounding, extraTurn } from './rounding.js';
 import { parsePair, parseFile, toGpx } from './io.js';
 import { readCourse, warningFor, AI_PROMPT } from './coursetext.js';
 import { setupCourseImage } from './courseimage.js';
 import { autoLayout, momentOf, trimPenalty, beamAt, LIMITS } from './crew.js';
 import { crewPolar, powerOf, BOAT } from './crewpolar.js';
 
-const VERSION = '36.13.1';
+const VERSION = '36.14.0';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
@@ -124,6 +124,13 @@ function drawCourse() {
     li.append(name, sideButton,
       button('↑', () => { state.marks.splice(i - 1, 0, ...state.marks.splice(i, 1)); courseChanged(); }, i === 0),
       button('✕', () => { state.marks.splice(i, 1); if (state.active > i) state.active--; courseChanged(); }));
+    const r = roundingFor(i);
+    if (r && extraTurn(r.prev, ll(m), r.next, r.side)) {
+      const warn = document.createElement('small');
+      warn.className = 'warnText';
+      warn.textContent = `Ekstra runde: banen svinger motsatt vei. Sjekk om ${m.name} skal rundes med ${r.side === 'port' ? 'styrbord' : 'babord'}.`;
+      li.append(warn);
+    }
     $('marks').append(li);
   });
 }

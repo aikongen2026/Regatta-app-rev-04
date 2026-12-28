@@ -16,6 +16,12 @@ export function arcOf(prev, mark, next, side = 'port') {
   return { s, from: norm(a - s * 90), sweep };
 }
 
+/** Sant når valgt side går mot banens sving, så båten må ta nesten en hel ekstra runde. */
+export function extraTurn(prev, mark, next, side = 'port') {
+  const { sweep } = arcOf(prev, mark, next, side);
+  return sweep > 210 && sweep <= 300;
+}
+
 /** Punktene ruten må innom. `done` = grader av buen som allerede er seilt. */
 export function roundingPoints(prev, mark, next, side = 'port', done = -Infinity) {
   const { s, from, sweep } = arcOf(prev, mark, next, side), steps = Math.ceil(sweep / 60);

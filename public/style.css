@@ -68,7 +68,8 @@ h3{margin:18px 0 6px;font-size:1rem}
 dl{display:grid;grid-template-columns:auto 1fr;gap:8px 16px;font-size:1.4rem}
 dt{color:var(--muted);font-size:1rem;align-self:center}dd{margin:0;font-weight:700;text-align:right}
 ol{padding-left:0;list-style:none}
-#marks li{display:flex;gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line)}
+#marks li small{flex-basis:100%}
+#marks li{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line)}
 #marks li span{flex:1}#marks li.active span{color:var(--amber);font-weight:700}
 #marks button{padding:8px 12px}
 #searchResults button{display:block;width:100%;text-align:left;margin:4px 0;font-weight:400}
