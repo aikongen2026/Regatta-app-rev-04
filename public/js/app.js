@@ -13,7 +13,7 @@ import { setupCourseImage } from './courseimage.js';
 import { autoLayout, momentOf, trimPenalty, beamAt, LIMITS } from './crew.js';
 import { crewPolar, powerOf, BOAT } from './crewpolar.js';
 
-const VERSION = '36.16.1';
+const VERSION = '36.17.0';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
@@ -44,7 +44,13 @@ function roundingFor(i) {
 let windShift = null; // vindskift målt fra egen kurs (kun ekte GPS)
 let live = null; // nå-vind hentet fra nettet
 // Vinden som korrigerer varselet: hentet nå-vind, eller avlesning fra båtens måler
-const activeObs = () => settings.windSource === 'boat' ? obs : live && Date.now() - live.t < 30 * 60000 ? live : null;
+let stations = [], stationError = '';
+// Nærmeste stasjon med både styrke og retning, maks 90 min gammel
+const stationObs = () => {
+  const s = stations.find(x => x.wd != null && Date.now() - x.t < 90 * 60000);
+  return s ? { t: s.t, lat: s.lat, lon: s.lon, tws: s.ws / KN, twd: s.wd, name: s.name } : null;
+};
+const activeObs = () => settings.windSource === 'boat' ? obs : settings.windSource === 'station' ? stationObs() : live && Date.now() - live.t < 30 * 60000 ? live : null;
 const field = () => makeField(weather?.points, activeObs());
 const sampleHere = (t = Date.now()) => {
   const f = field(), p = pos || activeMark() || state.marks[0];
@@ -907,6 +913,7 @@ function render() {
   const gust = s?.gust ? ` · kast ${(s.gust * KN).toFixed(0)}` : '';
   $('iWindSrc').textContent = !s ? '' : settings.windSource === 'boat'
     ? (o && age < 90 ? `Båtmåler ${age} min siden` : 'Båtmåler: ingen måling')
+    : settings.windSource === 'station' ? (o ? `${o.name}, ${age} min siden` : 'Ingen fersk måling: varsel')
     : o ? `Hentet, ${age} min gammel${gust}` : `Varsel${gust}`;
   const here = pos || activeMark() || state.marks[0];
   if (s && here && modelGap(weather?.points, here.lat, here.lon, Date.now())?.disagree) $('iWindSrc').textContent += ' · modellene uenige';
@@ -1154,6 +1161,24 @@ $('exportTrack').onclick = async () => { // loggen har ett punkt i sekundet; kar
   download(`seilas-${new Date(logged[0]?.t || Date.now()).toISOString().slice(0, 10)}.gpx`, toGpx({ marks: state.marks, track: points }));
 };
 $('clearTrack').onclick = () => { if (confirm('Slette det seilte sporet?')) { track = []; save('track', track); trackLine.setLatLngs([]); } };
+
+function renderStations() {
+  $('stations').innerHTML = !stations.length ? `<li class="muted">${esc(stationError || 'Ingen ferske målinger')}</li>` : stations.map(s =>
+    `<li><b>${esc(s.name)}</b>${s.km != null ? ` · ${String(s.km).replace('.', ',')} km` : ''}<br>${s.ws.toFixed(1)} m/s${s.wd != null ? ` fra ${deg(s.wd)}` : ' (uten retning)'}${s.gust != null ? ` · kast ${s.gust.toFixed(0)}` : ''} · ${Math.round((Date.now() - s.t) / 60000)} min siden</li>`).join('');
+}
+
+async function refreshStations() {
+  const p = pos || activeMark() || state.marks[0];
+  if (!p) return;
+  try {
+    const data = await (await fetch(`api/station?point=${p.lat.toFixed(3)},${p.lon.toFixed(3)}`)).json();
+    if (data.ok) { stations = data.stations; stationError = ''; } else stationError = data.error;
+    if (settings.windSource === 'station') planDirty = true;
+  } catch { /* uten dekning: siste måling vises med alder */ }
+  renderStations();
+}
+refreshStations();
+setInterval(refreshStations, 5 * 60000);
 
 async function refreshLive() {
   const p = pos || activeMark() || state.marks[0];

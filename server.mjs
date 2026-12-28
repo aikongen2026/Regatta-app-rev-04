@@ -11,17 +11,17 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { imageEnabled, readCourseImage } from './courseimage.mjs';
 
-export const VERSION = '36.16.1';
+export const VERSION = '36.17.0';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const UA = process.env.MET_USER_AGENT || `RegattaApp/${VERSION}`;
 const HOURS = 48; // så en banebriefing kan lages dagen før
 
 const cache = new Map();
-async function getJson(url, ttlMs = 10 * 60000) {
+async function getJson(url, ttlMs = 10 * 60000, headers = {}) {
   const hit = cache.get(url);
   if (hit && Date.now() - hit.t < ttlMs) return hit.data;
   try {
-    const res = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(9000) });
+    const res = await fetch(url, { headers: { 'User-Agent': UA, ...headers }, signal: AbortSignal.timeout(9000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     cache.delete(url);
@@ -94,6 +94,33 @@ export async function windNow(lat, lon) {
   const r = d.properties.timeseries[0], x = r.data.instant.details;
   if (!Number.isFinite(x.wind_speed) || !Number.isFinite(x.wind_from_direction)) throw new Error('mangler vind');
   return { t: Date.parse(r.time), lat: Number(lat), lon: Number(lon), tws: x.wind_speed, twd: x.wind_from_direction, gust: x.wind_speed_of_gust ?? null };
+}
+
+// Målte verdier fra MET-stasjoner (Frost). Krever FROST_CLIENT_ID i miljøet.
+export function latestWind(sources, observations) {
+  const found = new Map();
+  for (const row of [...(observations?.data || [])].sort((a, b) => Date.parse(b.referenceTime) - Date.parse(a.referenceTime))) {
+    const id = row.sourceId.split(':')[0], t = Date.parse(row.referenceTime);
+    const s = found.get(id) || { t: null, ws: null, wd: null, gust: null };
+    for (const o of row.observations) {
+      if (o.elementId === 'wind_speed' && s.ws == null) Object.assign(s, { ws: o.value, t, res: o.timeResolution });
+      else if (o.elementId === 'wind_from_direction' && s.wd == null && (s.t == null || s.t === t)) s.wd = o.value;
+      else if (o.elementId.startsWith('max(wind_speed_of_gust') && s.gust == null && (s.t == null || s.t === t)) s.gust = o.value;
+    }
+    found.set(id, s);
+  }
+  return (sources?.data || []).filter(x => found.get(x.id)?.ws != null).map(x => ({
+    id: x.id, name: x.name, lat: x.geometry.coordinates[1], lon: x.geometry.coordinates[0],
+    km: x.distance != null ? Math.round(x.distance * 10) / 10 : null, ...found.get(x.id),
+  }));
+}
+
+export async function stationsNear(lat, lon) {
+  const auth = { Authorization: `Basic ${Buffer.from(`${process.env.FROST_CLIENT_ID}:`).toString('base64')}` };
+  const sources = await getJson(`https://frost.met.no/sources/v0.jsonld?types=SensorSystem&geometry=${encodeURIComponent(`nearest(POINT(${lon} ${lat}))`)}&nearestmaxcount=20`, 24 * 3600000, auth);
+  const elements = 'wind_speed,wind_from_direction,max(wind_speed_of_gust PT10M),max(wind_speed_of_gust PT1H)';
+  const obs = await getJson(`https://frost.met.no/observations/v0.jsonld?sources=${sources.data.map(x => x.id).join(',')}&referencetime=latest&maxage=PT3H&elements=${encodeURIComponent(elements)}`, 4 * 60000, auth);
+  return latestWind(sources, obs).slice(0, 5);
 }
 
 export function parsePoints(q) {
@@ -180,6 +207,12 @@ export function createApp() {
         const [p] = parsePoints(url.searchParams.get('point'));
         if (!p) return json(400, { ok: false, error: 'point=lat,lon mangler' });
         try { return json(200, { ok: true, ...(await windNow(...p)) }); } catch { return json(502, { ok: false, error: 'Får ikke hentet nå-vind' }); }
+      }
+      if (url.pathname === '/api/station') {
+        const [p] = parsePoints(url.searchParams.get('point'));
+        if (!p) return json(400, { ok: false, error: 'point=lat,lon mangler' });
+        if (!process.env.FROST_CLIENT_ID) return json(200, { ok: false, error: 'Målestasjoner er ikke satt opp' });
+        try { return json(200, { ok: true, stations: await stationsNear(...p) }); } catch (err) { return json(502, { ok: false, error: `Får ikke hentet målinger (${err.message})` }); }
       }
       if (url.pathname === '/api/page') {
         try { return json(200, { ok: true, text: await pageText(url.searchParams.get('url')) }); } catch (err) { return json(502, { ok: false, error: `Får ikke lest siden: ${err.message}` }); }

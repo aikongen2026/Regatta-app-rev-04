@@ -1,5 +1,5 @@
 // Appen skal virke uten dekning: skallet og kystlinjen lagres på telefonen.
-const SHELL = 'regatta-36.16.1';
+const SHELL = 'regatta-36.17.0';
 const TILES = 'regatta-tiles';
 const ASSETS = ['./', 'index.html', 'style.css', 'manifest.webmanifest', 'icon-192.png', 'vendor/leaflet.js', 'vendor/leaflet.css', 'vendor/pdf.min.mjs', 'vendor/pdf.worker.min.mjs',
   ...['app', 'worker', 'router', 'polar', 'geo', 'land', 'wind', 'tactics', 'io', 'coursetext', 'courseimage', 'georef', 'pdftext', 'crew', 'crewpolar', 'sailtest', 'racelog', 'briefing', 'shadow', 'rounding'].map(n => `js/${n}.js`), 'data/coast.json', 'data/depth.json'];
