@@ -53,6 +53,23 @@ export function sailAdvice(type, twa, tws, polar) {
   return 'Genoa 20,92';
 }
 
+// Leggen etter neste merke: hva slags legg, hvilke halser, tilsynelatende vind og seil.
+// wind: vinden mot vannet ved merket (tws i knop).
+export function nextLeg({ mark, next, wind, polar = 'orc', performance = 1, sails = polar }) {
+  const course = bearing(mark, next), twa = angDiff(wind.twd, course); // > 0: vinden inn fra styrbord
+  const p = polarAt(polar, wind.tws), a = Math.abs(twa);
+  const type = a < p.beat + 5 ? 'kryss' : a > p.gybe - 8 ? 'lens' : 'slør';
+  const side = twa >= 0 ? 'styrbord' : 'babord';
+  const rad = a * Math.PI / 180, speed = p.target(a) * performance;
+  const awa = type === 'kryss' ? null : Math.round(Math.abs(Math.atan2(wind.tws * Math.sin(rad), wind.tws * Math.cos(rad) + speed)) * 180 / Math.PI / 5) * 5;
+  const sail = sailAdvice(type, a, wind.tws, sails);
+  const board = type === 'kryss'
+    ? (a > 8 && a < p.beat - 3 ? `lengst på ${side} halser` : 'like langt på begge halser')
+    : `${side} halser`;
+  const parts = [type, board, awa == null ? null : `tilsynelatende vind ${awa}°`, sail].filter(Boolean);
+  return { type, side, course, twa, awa, sail, text: parts.join(', ') };
+}
+
 // Seil hele banen etter hverandre. legs: [{name, mark, round}], der round = {prev, next, side} eller null.
 export function courseRun({ start, legs, field, land, opts, t0, sides = true }) {
   let at = start, t = t0, tack = 0;

@@ -3,11 +3,11 @@ import { makeShadow } from './shadow.js';
 import { adjustField } from './shadow.js';
 import { makeLand } from './land.js';
 import { steady, evaluate, simulated, toCsv } from './sailtest.js';
-import { modelGap, windText, secondModelUrl, addSecond } from './briefing.js';
-import { analyse, logCsv, addPoint, loadSession, removeSession, sessions } from './racelog.js';
+import { modelGap, windText, secondModelUrl, addSecond, nextLeg } from './briefing.js';
+import { analyse, logCsv, addPoint, loadSession, removeSession, sessions, manoeuvres, lossSummary } from './racelog.js';
 import { polarAt, POLARS } from './polar.js';
 import { makeField, overWater, correctedObs, LIGHTHOUSES } from './wind.js';
-import { laylines, onLayline, makeShiftTracker, windTrend, windFromCloseHauled, startInfo } from './tactics.js';
+import { laylines, onLayline, makeShiftTracker, windTrend, windFromCloseHauled, startInfo, mustBeat, parseRivals } from './tactics.js';
 import { observedShift } from './shadow.js';
 import { trackRounding, extraTurn } from './rounding.js';
 import { parsePair, parseFile, toGpx } from './io.js';
@@ -16,13 +16,13 @@ import { setupCourseImage } from './courseimage.js';
 import { autoLayout, momentOf, trimPenalty, beamAt, LIMITS } from './crew.js';
 import { crewPolar, powerOf, BOAT } from './crewpolar.js';
 
-const VERSION = '36.19.0';
+const VERSION = '36.20.0';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
 const save = (key, value) => { try { localStorage.setItem(`${STORE}.${key}`, JSON.stringify(value)); } catch { /* fullt lager */ } };
 
-const settings = { polar: 'orc', performance: 100, tackPenalty: 12, gybePenalty: 8, margin: 30, radius: 40, windSource: 'fetched', shadow: true, autoShift: true, mapType: 'fishing', voice: true, follow: true, showNext: true, crew: 0, crewKg: 85, cockpit: 1, crewPos: null, crewRoute: false, crewOpen: false, crewMini: false, ...load('settings') };
+const settings = { polar: 'orc', performance: 100, tackPenalty: 12, gybePenalty: 8, margin: 30, radius: 40, windSource: 'fetched', shadow: true, autoShift: true, mapType: 'fishing', voice: true, follow: true, showNext: true, crew: 0, crewKg: 85, cockpit: 1, crewPos: null, crewRoute: false, crewOpen: false, crewMini: false, ownFactor: 0.9831, raceMinutes: 60, rivals: '', ...load('settings') };
 const state = {
   marks: [], active: 0, line: { pin: null, boat: null },
   ...load('course'),
@@ -688,8 +688,31 @@ async function showLog() {
       : `<table><thead><tr><th>Bein</th><th>Babord</th><th>Styrbord</th><th>Samlet</th><th>VMG</th></tr></thead><tbody>
         ${r.legs.map(l => row(l.name, l, l.own)).join('')}${r.totals.map(t => row(`Alt ${t.type}`, t)).join('')}
         </tbody></table>`;
+    await showLoss();
   } catch { $('logResult').innerHTML = '<p class="muted">Fikk ikke lest loggen.</p>'; }
 }
+
+// Slagtap fra de siste GPS-seilasene. Velges en simulator-seilas, vises den alene og kan ikke tas i bruk.
+async function showLoss() {
+  const chosen = $('logSession').value, sim = chosen[0] === 'd';
+  const ids = sim ? [chosen] : (await sessions()).filter(id => id[0] === 'g').slice(0, 10);
+  const found = [];
+  for (const id of ids) found.push(...manoeuvres(await loadSession(id)));
+  const sum = lossSummary(found);
+  const rows = [['slag', 'tackPenalty'], ['jibb', 'gybePenalty']].map(([type, key]) => {
+    const m = sum[type];
+    const use = m && !sim && m.n >= 5 && m.seconds !== settings[key] ? ` <button type="button" data-loss="${key}" data-value="${m.seconds}">Bruk ${m.seconds} sek</button>` : '';
+    return `<p>Målt tap per ${type}: ${m ? `<b>${m.seconds} sek</b> (${m.n} stk)` : '–'} · i bruk ${settings[key]} sek${use}</p>`;
+  }).join('');
+  $('lossResult').innerHTML = rows + `<p class="muted">${sim ? 'Simulator: båten taper ingen fart i slag, så tallene sier ingenting om dere.' : 'Midtverdien fra de siste GPS-seilasene. Minst 5 må være målt før tallet kan tas i bruk.'}</p>`;
+}
+$('lossResult').onclick = e => {
+  const key = e.target.dataset?.loss;
+  if (!key) return;
+  $(key).value = e.target.dataset.value;
+  $(key).onchange();
+  showLog();
+};
 
 $('logSession').onchange = $('logRefresh').onclick = () => showLog();
 $('logExport').onclick = async () => {
@@ -815,6 +838,7 @@ function startDemo() {
   if (state.marks.length < 2) return alert('Legg inn en bane først.');
   stopGps();
   logSession = null; // ny simulering = ny logg
+  announced = '';
   const start = state.marks[0];
   pos = null; recent = []; plans = []; windLog = []; shifts.reset();
   track = track.filter(p => !p.demo); trackLine.setLatLngs(track.map(ll));
@@ -907,9 +931,30 @@ function renderCommand(s) {
   return command(`Hold ${deg(plan.heading)}`, `Rett mot ${mark.name}, ingen slag eller jibb`);
 }
 
+let announced = '';
+// Vises hele tiden, og leses opp én gang per merke når det er under 2,5 minutter igjen
+function renderNextLeg() {
+  const mark = activeMark(), after = state.marks[state.active + 1], f = field();
+  if (!mark || !after || !f) { $('nextLeg').textContent = ''; return; }
+  const secs = pos?.sog > 0.8 ? distance(ll(pos), ll(mark)) / pos.sog : null;
+  const round = state.active > 0 ? `${mark.name} om ${(mark.side || 'port') === 'port' ? 'babord' : 'styrbord'}. ` : '';
+  const leg = nextLeg({
+    mark: ll(mark), next: ll(after), wind: overWater(f.sample(mark.lat, mark.lon, nowMs() + (secs || 0) * 1000)),
+    polar: polarSpec(), performance: settings.performance / 100, sails: settings.polar,
+  });
+  $('nextLeg').textContent = `${round}Neste legg: ${leg.text}`;
+  const key = `${state.active}:${mark.lat},${mark.lon}`;
+  if (state.active > 0 && secs != null && secs < 150 && pos.source !== 'manual' && !(timerEnd && nowMs() < timerEnd) && announced !== key) {
+    announced = key;
+    say(`${round}Neste legg: ${leg.text.replace(/ \([^)]*\)/g, '').replace('°', ' grader')}`);
+  }
+}
+
 function render() {
   const s = sampleHere(), mark = activeMark(), plan = plans[0];
   renderCommand(s);
+  renderNextLeg();
+  renderCorrected();
   $('iSteer').textContent = plan?.ok ? deg(plan.heading) : '–';
   $('iCog').textContent = pos?.sog > 0.4 ? `Din kurs ${deg(pos.cog)}` : '';
   const sog = pos?.sog / KN;
@@ -983,6 +1028,23 @@ function renderStart(s) {
   $('sTtl').textContent = info?.timeToLine != null ? clock(info.timeToLine) : '–';
   const burn = left != null && left > 0 && info?.timeToLine != null ? left - info.timeToLine : null;
   $('sBurn').textContent = burn == null ? '–' : burn >= 0 ? clock(burn) : `SENT ${clock(-burn)}`;
+}
+
+let correctedShown = '';
+function renderCorrected() {
+  const started = timerEnd && nowMs() > timerEnd, plan = plans[0];
+  // På siste legg etter startskudd er seiltiden kjent: brukt tid + resten av ruten
+  const last = started && plan?.ok && state.active === state.marks.length - 1;
+  const seconds = last ? (nowMs() - timerEnd) / 1000 + plan.seconds : settings.raceMinutes * 60;
+  const list = parseRivals(settings.rivals).map(r => {
+    const d = mustBeat(settings.ownFactor, r.factor, seconds), time = clock(Math.abs(d));
+    return `<li><b>${esc(r.name)}</b> (${String(r.factor).replace('.', ',')}): ${d > 0 ? `dere må være minst <b>${time}</b> foran i mål` : `dere kan være inntil <b>${time}</b> bak i mål`}</li>`;
+  }).join('');
+  const info = !list ? '' : last ? `Ved beregnet seiltid ${clock(Math.round(seconds / 10) * 10)}` : `Ved antatt seiltid ${settings.raceMinutes} min`;
+  if (info + list === correctedShown) return;
+  correctedShown = info + list;
+  $('correctedInfo').textContent = info;
+  $('corrected').innerHTML = list;
 }
 
 function tickTimer() {
@@ -1268,6 +1330,16 @@ for (const id of ['windSource', 'polar', 'performance', 'tackPenalty', 'gybePena
     else if (id === 'mapType') setMap(settings.mapType);
     else if (!['voice', 'follow', 'radius'].includes(id)) { plans = []; planDirty = true; drawRoute(); }
     crewShown = ''; render(); drawCrew();
+  };
+}
+for (const id of ['ownFactor', 'raceMinutes', 'rivals']) { // påvirker ikke ruten
+  const el = $(id);
+  el.value = settings[id];
+  el.oninput = () => {
+    const value = el.type === 'number' ? Number(el.value) : el.value;
+    if (el.type === 'number' && !(value > 0)) return;
+    settings[id] = value;
+    save('settings', settings); renderCorrected();
   };
 }
 $('demo').onclick = () => { keepAwake(); startDemo(); };

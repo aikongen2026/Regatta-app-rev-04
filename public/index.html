@@ -71,6 +71,7 @@
         <button id="prevMark">◀ Forrige merke</button>
         <button id="nextMark">Neste merke ▶</button>
       </div>
+      <p id="nextLeg" class="note"></p>
       <p id="tackCompare" class="note"></p>
       <p id="trendLine" class="note"></p>
       <p id="planInfo" class="muted"></p>
@@ -100,6 +101,15 @@
         <dt>Tid til linjen</dt><dd id="sTtl">–</dd>
         <dt>Tid å brenne</dt><dd id="sBurn">–</dd>
       </dl>
+      <h3>Korrigert tid</h3>
+      <div class="row">
+        <label>Vårt handicaptall<input id="ownFactor" type="number" inputmode="decimal" min="0.5" max="2" step="0.0001"></label>
+        <label>Antatt seiltid (min)<input id="raceMinutes" type="number" inputmode="numeric" min="5" max="1440"></label>
+      </div>
+      <label>Konkurrenter, én per linje: navn og tall<textarea id="rivals" rows="4" placeholder="Båt A 0,985&#10;Båt B 1,012"></textarea></label>
+      <p id="correctedInfo" class="note"></p>
+      <ul id="corrected" class="brief"></ul>
+      <p class="muted">Regnet som seiltid × tall (ToT). Bruk samme regel for alle båtene: ORC-tall mot ORC-tall, IRC mot IRC. Late: ORC 0,9831 og IRC 0,9160, men sjekk seilbrevet som gjelder i regattaen.</p>
       <h3>Banebriefing</h3>
       <div class="row">
         <label>Starttid<input id="briefTime" type="datetime-local"></label>
@@ -245,6 +255,7 @@
         <button id="logRefresh" type="button">Oppdater tall</button>
       </div>
       <div id="logResult"></div>
+      <div id="lossResult"></div>
       <div class="row">
         <button id="exportTrack">Last ned seilt spor</button>
         <button id="logExport" type="button">Last ned alle data</button>

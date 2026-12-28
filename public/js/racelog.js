@@ -101,6 +101,62 @@ export function analyse(points) {
   return { legs, totals };
 }
 
+// Tapet ved hvert slag og hver jibb, i sekunder: hvor langt båten kom fra 10 s før til 30 s etter
+// halsskiftet, mot det den ville kommet med farten den hadde før og etter. Aksen er midt mellom
+// kursene på de to halsene, så en feil i varslet vindretning slår ikke inn.
+export function manoeuvres(points) {
+  const rows = [];
+  for (const p of points) {
+    if (p.pre || p.twd == null) continue;
+    const d = derive(p);
+    rows.push({ t: p.t, leg: p.leg, hdg: d.hdg, stw: d.stw, twd: d.twd, side: d.twa >= 0 ? 1 : -1 });
+  }
+  const out = [];
+  let last = -Infinity;
+  for (let i = 1; i < rows.length; i++) {
+    const t = rows[i].t;
+    if (rows[i].side === rows[i - 1].side || t - last < 30000) continue;
+    const span = (from, to) => rows.filter(r => r.t >= t + from && r.t <= t + to);
+    const before = span(-45000, -10000), after = span(30000, 65000);
+    const steadyRun = list => {
+      if (list.length < 5 || list[list.length - 1].t - list[0].t < 25000) return null;
+      const hdg = meanAngle(list.map(r => r.hdg));
+      return list.every(r => r.leg === rows[i].leg && r.stw > 1 && Math.abs(angDiff(r.hdg, hdg)) < 20) ? hdg : null;
+    };
+    const a = steadyRun(before), b = steadyRun(after);
+    if (a == null || b == null) continue;
+    const between = Math.abs(angDiff(a, b));
+    if (between < 25 || between > 140) continue;
+    const axis = meanAngle([a, b]), off = Math.abs(angDiff(axis, meanAngle(before.map(r => r.twd))));
+    const type = off < 35 ? 'slag' : off > 145 ? 'jibb' : null;
+    if (!type) continue; // rundinger og kursendringer teller ikke
+    const vmg = r => r.stw * cos(angDiff(r.hdg, axis));
+    const ref = (mean(before.map(vmg)) + mean(after.map(vmg))) / 2;
+    const mid = span(-10000, 30000);
+    let made = 0, time = 0, hole = false;
+    for (let k = 1; k < mid.length; k++) {
+      const dt = (mid[k].t - mid[k - 1].t) / 1000;
+      made += (vmg(mid[k]) + vmg(mid[k - 1])) / 2 * dt;
+      time += dt;
+      if (dt > 10) hole = true;
+    }
+    if (hole || time < 30 || ref < 0.5) continue; // hull i loggen
+    out.push({ t, type, loss: time - made / ref });
+    last = t;
+  }
+  return out;
+}
+
+export function lossSummary(list) {
+  const of = type => {
+    const v = list.filter(m => m.type === type).map(m => m.loss).sort((a, b) => a - b);
+    if (!v.length) return null;
+    const median = (v[(v.length - 1) >> 1] + v[v.length >> 1]) / 2;
+    return { n: v.length, seconds: Math.round(Math.min(60, Math.max(0, median))) };
+  };
+  return { slag: of('slag'), jibb: of('jibb') };
+}
+
 export function logCsv(points) {
   const n = (v, d = 2) => v == null || !Number.isFinite(v) ? '' : v.toFixed(d).replace('.', ',');
   const head = ['tid', 'lat', 'lon', 'bein', 'merke', 'sog_kn', 'cog', 'vind_fra', 'vind_kn', 'strom_kn', 'strom_mot', 'fart_vann_kn', 'twa', 'malfart_kn', 'prosent', 'krengning', 'for_start', 'polar'];

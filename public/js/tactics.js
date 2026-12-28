@@ -130,6 +130,17 @@ export function startInfo({ pos, pin, boat, twd, sog, cog, course }) {
   return out;
 }
 
+/** Sekunder vi må være foran en konkurrent i mål for å slå dem på korrigert tid (tid × tall).
+ *  Negativt tall: så mye kan vi være bak. seconds = vår egen seiltid. */
+export const mustBeat = (own, rival, seconds) => seconds * (own / rival - 1);
+
+/** Én båt per linje: «Navn 0,985». */
+export const parseRivals = text => String(text || '').split('\n').map(line => {
+  const m = line.trim().match(/^(.+?)[\s;:]+(\d+(?:[.,]\d+)?)$/);
+  const factor = m ? Number(m[2].replace(',', '.')) : 0;
+  return factor > 0.5 && factor < 2 ? { name: m[1].trim(), factor } : null;
+}).filter(Boolean);
+
 /** Har vi rundet/passert merket? state huskes mellom kall. */
 export function passedMark(pos, mark, radius, state) {
   const d = distance(pos, mark);
