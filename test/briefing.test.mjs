@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { courseRun, assess, shifted, altField, modelGap, sailAdvice, SCENARIOS } from '../public/js/briefing.js';
+import { courseRun, assess, shifted, altField, modelGap, sailAdvice, SCENARIOS, secondModelUrl, addSecond } from '../public/js/briefing.js';
 import { makeField } from '../public/js/wind.js';
 import { destination, KN } from '../public/js/geo.js';
 
@@ -60,4 +60,14 @@ test('to modeller: avvik og eget vindfelt', () => {
   assert.equal(modelGap([{ ...points[0], alt: undefined }], ...START, T0), null);
   assert.ok(Math.abs(shifted(field(0, 10), { twd: -10, factor: 1.2 }).sample(...START, T0).twd - 350) < 0.01);
   assert.equal(sailAdvice('kryss', 40, 16, 'orc'), 'Genoa 20,92');
+});
+
+test('modell 2 hentet i appen: flere punkter, samme tidsrom, strøm følger med', () => {
+  const point = lat => ({ lat, lon: 10.7, series: [{ t: T0, ws: 5, wd: 0, cs: 0.4, cd: 90 }, { t: T0 + 3600000, ws: 5, wd: 0, cs: 0.4, cd: 90 }] });
+  const points = [point(59.1), point(59.2)];
+  assert.match(secondModelUrl(points), /latitude=59\.100,59\.200&.*models=icon_seamless/);
+  const hourly = { time: [T0, T0 + 3600000, T0 + 9 * 3600000].map(t => t / 1000), wind_speed_10m: [7, null, 9], wind_direction_10m: [20, 30, 40], wind_gusts_10m: [9, 9, 9] };
+  addSecond(points, [{ hourly }, { hourly }]);
+  assert.deepEqual(points[1].alt.map(r => [r.ws, r.cs]), [[7, 0.4]]);
+  assert.equal(addSecond([point(59)], { error: true })[0].alt, undefined);
 });

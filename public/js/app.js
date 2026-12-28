@@ -1,6 +1,6 @@
 import { distance, bearing, destination, angDiff, norm, frame, vec, KN } from './geo.js';
 import { steady, evaluate, simulated, toCsv } from './sailtest.js';
-import { modelGap, windText } from './briefing.js';
+import { modelGap, windText, secondModelUrl, addSecond } from './briefing.js';
 import { analyse, logCsv, addPoint, loadSession, removeSession, sessions } from './racelog.js';
 import { polarAt, POLARS } from './polar.js';
 import { makeField } from './wind.js';
@@ -13,7 +13,7 @@ import { setupCourseImage } from './courseimage.js';
 import { autoLayout, momentOf, trimPenalty, beamAt, LIMITS } from './crew.js';
 import { crewPolar, powerOf, BOAT } from './crewpolar.js';
 
-const VERSION = '36.16.0';
+const VERSION = '36.16.1';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
@@ -394,6 +394,10 @@ async function refreshWeather(force = false) {
     const res = await fetch(`api/forecast?points=${pts.map(p => p.map(v => v.toFixed(3)).join(',')).join(';')}`);
     const data = await res.json();
     if (!data.ok) throw new Error(data.error);
+    const missing = data.points.filter(p => !p.alt?.length);
+    if (missing.length) { // uten modell 2 virker alt annet som før
+      try { addSecond(missing, await (await fetch(secondModelUrl(missing), { signal: AbortSignal.timeout(8000) })).json()); } catch { /* prøves igjen neste gang */ }
+    }
     weather = { t: data.t, points: data.points };
     save('weather', weather);
     weatherError = '';

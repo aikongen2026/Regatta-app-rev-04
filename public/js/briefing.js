@@ -131,4 +131,27 @@ export function assess(runs) {
   });
 }
 
+// Modell 2 hentet direkte fra Open-Meteo når serveren ikke får den (delte serveradresser blir lett avvist)
+export function secondModelUrl(points) {
+  const list = key => points.map(p => p[key].toFixed(3)).join(',');
+  return `https://api.open-meteo.com/v1/forecast?latitude=${list('lat')}&longitude=${list('lon')}&hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m&wind_speed_unit=ms&timeformat=unixtime&forecast_days=3&models=icon_seamless`;
+}
+
+// Legger svaret på punktene som `alt`, med strøm og bølger fra hovedserien på samme tidspunkt
+export function addSecond(points, data) {
+  [].concat(data).forEach((d, i) => {
+    const series = points[i]?.series, h = d?.hourly;
+    if (!series?.length || !h) return;
+    const first = series[0].t - 3600000, last = series[series.length - 1].t;
+    const alt = h.time.map((s, k) => ({ t: s * 1000, ws: h.wind_speed_10m[k], wd: h.wind_direction_10m[k], gust: h.wind_gusts_10m[k] }))
+      .filter(r => r.t >= first && r.t <= last && Number.isFinite(r.ws) && Number.isFinite(r.wd))
+      .map(r => {
+        const near = series.reduce((a, b) => (Math.abs(b.t - r.t) < Math.abs(a.t - r.t) ? b : a));
+        return Math.abs(near.t - r.t) > 2 * 3600000 ? r : { ...r, cs: near.cs, cd: near.cd, wh: near.wh, wfrom: near.wfrom };
+      });
+    if (alt.length) points[i].alt = alt;
+  });
+  return points;
+}
+
 export const windText = (tws, twd) => `${tws.toFixed(0)} kn (${(tws * KN).toFixed(0)} m/s) fra ${String(Math.round(norm(twd)) % 360).padStart(3, '0')}°`;
