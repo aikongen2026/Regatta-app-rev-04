@@ -93,10 +93,24 @@ export function compare(runs) {
   return { sails, diff, verdict };
 }
 
+// Simulatorløp merkes ved logging. Eldre løp uten merke kjennes på at det går flere sekunder mellom punktene.
+export function simulated(run) {
+  if (run.demo != null) return run.demo;
+  const gaps = run.samples.slice(1).map((s, i) => s[0] - run.samples[i][0]).sort((a, b) => a - b);
+  return gaps.length > 0 && gaps[Math.floor(gaps.length / 2)] >= 2500;
+}
+
+// Det som vises: bare ekte løp sammenlignes. Finnes bare simulatorløp, vises tallene uten konklusjon.
+export function evaluate(runs) {
+  const real = runs.filter(r => !simulated(r)), excluded = runs.length - real.length;
+  if (real.length || !excluded) return { ...compare(real), simulator: false, excluded };
+  return { ...compare(runs), diff: null, verdict: 'Simulatoren bruker samme polar for begge seil, så tallene sier ingenting om seilene.', simulator: true, excluded: 0 };
+}
+
 export function toCsv(test) {
-  const rows = [['seil', 'løp', 'tid', 'fart_kn', 'cog', 'twd_varsel', 'tws_kn', 'hals', 'merknad']];
+  const rows = [['seil', 'løp', 'tid', 'fart_kn', 'cog', 'twd_varsel', 'tws_kn', 'hals', 'merknad', 'kilde']];
   test.runs.forEach((r, i) => r.samples.forEach(([t, sog, cog, twd, tws, side]) => rows.push([
-    test.names[r.sail], i + 1, new Date(t).toISOString(), sog, cog, twd, tws, side === 1 ? 'styrbord' : side === -1 ? 'babord' : '', r.note || '',
+    test.names[r.sail], i + 1, new Date(t).toISOString(), sog, cog, twd, tws, side === 1 ? 'styrbord' : side === -1 ? 'babord' : '', r.note || '', simulated(r) ? 'simulator' : 'gps',
   ])));
   return rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\r\n');
 }

@@ -1,5 +1,5 @@
 import { distance, bearing, destination, angDiff, norm, frame, vec, KN } from './geo.js';
-import { steady, compare, toCsv } from './sailtest.js';
+import { steady, evaluate, simulated, toCsv } from './sailtest.js';
 import { analyse, logCsv, addPoint, loadSession, removeSession, sessions } from './racelog.js';
 import { polarAt, POLARS } from './polar.js';
 import { makeField } from './wind.js';
@@ -12,7 +12,7 @@ import { setupCourseImage } from './courseimage.js';
 import { autoLayout, momentOf, trimPenalty, beamAt, LIMITS } from './crew.js';
 import { crewPolar, powerOf, BOAT } from './crewpolar.js';
 
-const VERSION = '36.15.0';
+const VERSION = '36.15.1';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
@@ -469,6 +469,10 @@ const fix = (v, d = 1) => v == null ? '–' : v.toFixed(d).replace('.', ',');
 function logSailTest(next, s, tack) {
   const run = test.active && test.runs[test.runs.length - 1];
   if (!run || !s || next.source === 'manual') return;
+  const demo = next.source === 'demo';
+  if (demo && run.demo === false) return; // ikke bland simulator inn i et ekte løp
+  if (!demo && run.demo) run.samples = []; // ekte GPS tar over: kast simulatorpunktene
+  run.demo = demo;
   const last = run.samples[run.samples.length - 1];
   if (last && next.t - last[0] < 900) return;
   run.samples.push([Math.round(next.t), +(next.sog / KN).toFixed(2), Math.round(next.cog), Math.round(norm(s.twd)), +s.tws.toFixed(1), tack]);
@@ -485,13 +489,17 @@ function renderSailTest() {
   if (run) {
     const s = run.samples, minutes = s.length > 1 ? (s[s.length - 1][0] - s[0][0]) / 60000 : 0;
     const good = steady(s), count = side => good.filter(p => p[5] === side).length;
-    $('testStatus').textContent = `Logger ${test.names[run.sail]}: ${fix(minutes)} min. Gyldige punkter: styrbord ${count(1)}, babord ${count(-1)} (minst 30 på hver).`;
-  } else $('testStatus').textContent = `${test.runs.length} løp lagret.`;
+    $('testStatus').textContent = `${run.demo ? 'SIMULATOR. ' : ''}Logger ${test.names[run.sail]}: ${fix(minutes)} min. Gyldige punkter: styrbord ${count(1)}, babord ${count(-1)} (minst 30 på hver).`;
+  } else {
+    const sim = test.runs.filter(simulated).length;
+    $('testStatus').textContent = `${test.runs.length} løp lagret${sim ? `, ${sim} fra simulator` : ''}.`;
+  }
   if (run && run.samples.length % 5) return; // tabellen trenger ikke oppdateres hvert sekund
-  const r = compare(test.runs), [a, b] = r.sails;
+  const r = evaluate(test.runs), [a, b] = r.sails;
+  const note = r.simulator ? 'SIMULATOR – ikke ekte målinger.' : r.excluded ? `${r.excluded} simulatorløp er holdt utenfor.` : '';
   const row = (label, get, d) => `<tr><th>${label}</th><td>${fix(get(a), d)}</td><td>${fix(get(b), d)}</td></tr>`;
   const head = `<tr><th></th><th>A</th><th>B</th></tr>`;
-  $('testResult').innerHTML = !test.runs.length ? '' : `<table><thead>${head}</thead><tbody>
+  $('testResult').innerHTML = !test.runs.length ? '' : `${note ? `<p class="warnText">${note}</p>` : ''}<table><thead>${head}</thead><tbody>
     ${row('Løp', x => x.runs, 0)}
     ${row('VMG styrbord', x => x.tacks[1]?.vmg, 2)}${row('VMG babord', x => x.tacks[-1]?.vmg, 2)}
     ${row('VMG snitt (kn)', x => x.vmg, 2)}${row('Fart (kn)', x => x.sog, 2)}
