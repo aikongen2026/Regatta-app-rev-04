@@ -13,7 +13,7 @@ import { setupCourseImage } from './courseimage.js';
 import { autoLayout, momentOf, trimPenalty, beamAt, LIMITS } from './crew.js';
 import { crewPolar, powerOf, BOAT } from './crewpolar.js';
 
-const VERSION = '36.17.0';
+const VERSION = '36.17.1';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
@@ -994,6 +994,7 @@ document.querySelectorAll('nav button').forEach(b => {
     document.querySelectorAll('section[data-tab]').forEach(x => { x.hidden = x.dataset.tab !== b.dataset.go; });
     window.scrollTo(0, 0);
     if (b.dataset.go === 'mer') showLog();
+    if (b.dataset.go === 'vind') refreshStations();
   };
 });
 $('gps').onclick = () => {
@@ -1168,8 +1169,8 @@ function renderStations() {
 }
 
 async function refreshStations() {
-  const p = pos || activeMark() || state.marks[0];
-  if (!p) return;
+  const centre = map.getCenter(); // uten bane og posisjon: stasjonene nær kartutsnittet
+  const p = pos || activeMark() || state.marks[0] || { lat: centre.lat, lon: centre.lng };
   try {
     const data = await (await fetch(`api/station?point=${p.lat.toFixed(3)},${p.lon.toFixed(3)}`)).json();
     if (data.ok) { stations = data.stations; stationError = ''; } else stationError = data.error;
