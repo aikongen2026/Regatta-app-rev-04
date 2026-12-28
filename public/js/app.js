@@ -16,7 +16,7 @@ import { setupCourseImage } from './courseimage.js';
 import { autoLayout, momentOf, trimPenalty, beamAt, LIMITS } from './crew.js';
 import { crewPolar, powerOf, BOAT } from './crewpolar.js';
 
-const VERSION = '36.20.0';
+const VERSION = '36.21.0';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
@@ -324,6 +324,23 @@ crewControl.onAdd = () => {
   return b;
 };
 crewControl.addTo(map);
+
+// Stort kart: skjul tallfeltene og gjør varselfeltet lavt, så kartet får plassen
+const sizeControl = L.control({ position: 'topright' });
+sizeControl.onAdd = () => {
+  const b = L.DomUtil.create('button', 'sizeButton');
+  b.type = 'button';
+  const show = () => {
+    document.body.classList.toggle('bigmap', !!settings.bigMap);
+    b.textContent = settings.bigMap ? '▼ Vis tall' : '▲ Stort kart';
+  };
+  L.DomEvent.disableClickPropagation(b);
+  b.onclick = () => { settings.bigMap = !settings.bigMap; save('settings', settings); show(); map.invalidateSize({ pan: false }); };
+  show();
+  setTimeout(() => map.invalidateSize({ pan: false }));
+  return b;
+};
+sizeControl.addTo(map);
 for (const id of ['crewView', 'crewWind', 'crewTack']) $(id).onchange = drawCrew;
 $('crewClose').onclick = () => setCrewView(false, miniPinned);
 $('crewMiniOpen').onclick = () => setCrewView(true, miniPinned);

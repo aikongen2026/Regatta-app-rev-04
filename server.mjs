@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { imageEnabled, readCourseImage } from './courseimage.mjs';
 
-export const VERSION = '36.20.0';
+export const VERSION = '36.21.0';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const UA = process.env.MET_USER_AGENT || `RegattaApp/${VERSION}`;
 const MET_CACHE = 30 * 60000; // MET ber om minst 30 min mellom like oppslag i Norden
