@@ -56,6 +56,8 @@ function context(start, field, opts) {
 }
 
 const tackOf = twa => (twa >= 0 ? -1 : 1); // +1 styrbord halser (vind fra styrbord), -1 babord
+// Sekunder tapt når vi bytter halser inn på et bord: slag mot vinden, jibb med vinden
+const turnCost = (ctx, twa) => (Math.abs(twa) < 90 ? ctx.o.tackPenalty : ctx.o.gybePenalty);
 
 /** Seil rett linje over grunn fra a til b. Returnerer null hvis ikke mulig. */
 function fetchTo(ctx, a, b, t, near, step) {
@@ -214,7 +216,7 @@ function smooth(ctx, path, tack0, near, step, firstTack) {
       if (!r?.first) continue;
       const tackBefore = i ? tackOf(path[i].seg.twa) : tack0;
       if (i === 0 && firstTack && tackOf(r.first.twa) !== firstTack) continue;
-      const turns = tackBefore && tackOf(r.first.twa) !== tackBefore ? ctx.o.tackPenalty * 1000 : 0;
+      const turns = tackBefore && tackOf(r.first.twa) !== tackBefore ? turnCost(ctx, r.first.twa) * 1000 : 0;
       if (r.t + turns <= path[j].t + 1500) {
         path.splice(i + 1, j - i, { p: path[j].p, t: Math.min(r.t + turns, path[j].t), seg: r.first });
         replaced = true;
@@ -287,7 +289,7 @@ export function evaluate(from, waypoints, opts) {
     if (!r) return null;
     if (!r.first) continue;
     const next = tackOf(r.first.twa);
-    t = r.t + (tack && next !== tack ? ctx.o.tackPenalty * 1000 : 0);
+    t = r.t + (tack && next !== tack ? turnCost(ctx, r.first.twa) * 1000 : 0);
     tack = next; p = q;
     path.push({ p, t, seg: r.first });
   }

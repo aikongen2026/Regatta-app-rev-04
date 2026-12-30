@@ -88,17 +88,19 @@ export function courseRun({ start, legs, field, land, opts, t0, sides = true }) 
     const type = Math.abs(twa) < polar.beat + 5 ? 'kryss' : Math.abs(twa) > polar.gybe - 8 ? 'lens' : 'slør';
 
     // Hva koster det å holde seg til venstre eller høyre for rettlinja?
-    let side = null, gain = 0;
+    let side = null, gain = 0, noRoute = null;
     if (sides && type !== 'slør') {
       const time = s => {
         const x = route(at, target, { ...base, land: halfPlane(land, at, target, s), quick: true });
         return x.ok ? x.seconds : null;
       };
       const right = time(1), left = time(-1);
-      if (right != null || left != null) {
-        gain = right == null || left == null ? null : left - right; // positivt = høyre raskest
+      // Et søk uten svar er ukjent, ikke et tegn på at den andre siden er raskest
+      if (right == null || left == null) noRoute = right != null ? 'venstre' : left != null ? 'høyre' : 'begge';
+      else {
+        gain = left - right; // positivt = høyre raskest
         const limit = Math.max(15, r.seconds * 0.01);
-        side = right == null ? 'venstre' : left == null ? 'høyre' : Math.abs(gain) < limit ? 'likt' : gain > 0 ? 'høyre' : 'venstre';
+        side = Math.abs(gain) < limit ? 'likt' : gain > 0 ? 'høyre' : 'venstre';
       }
     }
     const first = r.points[1];
@@ -113,12 +115,17 @@ export function courseRun({ start, legs, field, land, opts, t0, sides = true }) 
       tacks: r.maneuvers.filter(m => m.type === 'SLÅ').length,
       gybes: r.maneuvers.filter(m => m.type === 'JIBB').length,
       firstTack: first?.twa == null ? null : first.twa >= 0 ? 'babord' : 'styrbord',
-      longTack, side, gain, sail: sailAdvice(type, twa, wind.tws, opts.sails || opts.polar),
+      longTack, side, gain, noRoute, sail: sailAdvice(type, twa, wind.tws, opts.sails || opts.polar),
+      shallow: !!r.shallow, reducedMargin: !!r.reducedMargin, beyond: opts.until != null && end.t > opts.until,
     });
     at = [end.lat, end.lon]; t = end.t; tack = r.tack;
   }
   return out;
 }
+
+// Hvorfor en beregning ikke kan brukes til å anbefale side
+const doubt = l => l.shallow ? 'ruten ser bort fra 2,5 m dybde' : l.reducedMargin ? 'ruten går nærmere land enn ønsket klaring'
+  : l.beyond ? 'leggen går forbi slutten på værvarselet' : null;
 
 // Samlet vurdering per bein. runs: [{id, name, legs}] der første er varselet.
 export function assess(runs) {
@@ -126,17 +133,22 @@ export function assess(runs) {
     if (!base.ok) return { ...base, verdict: base.reason };
     const all = runs.map(r => r.legs[i]).filter(l => l?.ok);
     const times = all.map(l => l.seconds);
-    const sided = all.filter(l => l.side);
+    const sided = all.filter(l => l.side && !doubt(l));
+    // Beregninger uten brukbart svar teller med i nevneren, så de svekker rådet
+    const unknown = runs.filter(r => { const l = r.legs[i]; return !l?.ok || doubt(l) || l.noRoute; }).length;
+    const total = sided.length + unknown;
     const count = side => sided.filter(l => l.side === side).length;
     const n = sided.length;
     let verdict = base.type === 'slør' ? 'Ingen sidevalg' : 'Ikke vurdert';
     let safe = null;
     // Sidevalg vurderes bare for kryss- og lensbein, og når flere enn halvparten av beregningene har et svar
-    if (base.type !== 'slør' && n > all.length / 2 && n >= 2) {
+    if (doubt(base)) verdict = `Ikke vurdert: ${doubt(base)}`;
+    else if (base.noRoute) verdict = `Ikke vurdert: fant ingen rute på ${base.noRoute === 'begge' ? 'noen av sidene' : `${base.noRoute} side`}`;
+    else if (base.type !== 'slør' && n > total / 2 && n >= 2) {
       const [best, other] = count('høyre') >= count('venstre') ? ['høyre', 'venstre'] : ['venstre', 'høyre'];
-      if (count(best) >= Math.max(2, n - 1) && !count(other)) { verdict = `Sikker: ${best} side (${count(best)} av ${n})`; safe = best; }
-      else if (count(best) >= Math.ceil(n * 0.6) && !count(other)) { verdict = `Trolig ${best} side (${count(best)} av ${n})`; safe = best; }
-      else if (count('likt') >= Math.ceil(n * 0.6)) verdict = `Likt (${count('likt')} av ${n}): velg fri vind`;
+      if (count(best) >= Math.max(2, total - 1) && !count(other)) { verdict = `Sikker: ${best} side (${count(best)} av ${total})`; safe = best; }
+      else if (count(best) >= Math.ceil(total * 0.6) && !count(other)) { verdict = `Trolig ${best} side (${count(best)} av ${total})`; safe = best; }
+      else if (count('likt') >= Math.ceil(total * 0.6)) verdict = `Likt (${count('likt')} av ${total}): velg fri vind`;
       else verdict = 'Usikkert: hold dere nær midten';
     }
     const gains = sided.filter(l => l.side === safe && l.gain != null).map(l => Math.abs(l.gain)).sort((a, b) => a - b);

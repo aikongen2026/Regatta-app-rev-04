@@ -12,6 +12,18 @@ function atTime(series, t) {
   return [last, last, 0];
 }
 
+// Hva mangler varselet mellom `from` og `to`? Utenfor serien holdes siste vind, og manglende strøm regnes som null.
+export function dataGaps(points, from, to = from) {
+  const pts = (points || []).filter(p => p.series?.length);
+  if (!pts.length) return null;
+  const end = Math.min(...pts.map(p => p.series[p.series.length - 1].t));
+  const missing = pts.filter(p => {
+    const rows = p.series.filter(r => r.t >= Math.min(from, end) - 3600000 && r.t <= Math.min(to, end) + 3600000);
+    return !rows.length || rows.some(r => r.cs == null);
+  }).length;
+  return { end, beyond: to > end, current: !missing ? 'ok' : missing === pts.length ? 'none' : 'partial' };
+}
+
 const lerp = (a, b, f) => a + (b - a) * f;
 const lerpDir = (a, b, f) => norm(a + angDiff(b, a) * f);
 

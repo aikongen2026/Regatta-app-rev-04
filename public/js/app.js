@@ -6,7 +6,7 @@ import { steady, evaluate, simulated, toCsv } from './sailtest.js';
 import { modelGap, windText, secondModelUrl, addSecond, nextLeg } from './briefing.js';
 import { analyse, logCsv, addPoint, loadSession, removeSession, sessions, manoeuvres, lossSummary } from './racelog.js';
 import { polarAt, POLARS } from './polar.js';
-import { makeField, overWater, correctedObs, LIGHTHOUSES } from './wind.js';
+import { makeField, overWater, correctedObs, dataGaps, LIGHTHOUSES } from './wind.js';
 import { laylines, onLayline, makeShiftTracker, windTrend, windFromCloseHauled, startInfo, mustBeat, parseRivals } from './tactics.js';
 import { observedShift } from './shadow.js';
 import { trackRounding, extraTurn } from './rounding.js';
@@ -16,7 +16,7 @@ import { setupCourseImage } from './courseimage.js';
 import { autoLayout, momentOf, trimPenalty, beamAt, LIMITS } from './crew.js';
 import { crewPolar, powerOf, BOAT } from './crewpolar.js';
 
-const VERSION = '36.21.0';
+const VERSION = '36.22.0';
 const $ = id => document.getElementById(id);
 const STORE = 'regatta36';
 const load = key => { try { return JSON.parse(localStorage.getItem(`${STORE}.${key}`)); } catch { return null; } };
@@ -537,7 +537,10 @@ worker.onmessage = ({ data }) => {
   drawRoute(); render();
 };
 worker.onerror = () => { planBusy = false; plans = [{ ok: false, reason: 'Ruteberegningen stoppet' }]; render(); };
-const courseKey = () => `${state.active}|${state.marks.map(m => `${m.lat},${m.lon}`).join(';')}|${settings.polar}`;
+// Alt brukeren kan endre som gjør et svar under beregning utdatert
+const courseKey = () => JSON.stringify([state.active, state.marks.map(m => [m.lat, m.lon, m.side]),
+  ['polar', 'performance', 'tackPenalty', 'gybePenalty', 'margin', 'shadow', 'autoShift', 'windSource', 'showNext', 'crew', 'crewKg', 'cockpit', 'crewRoute'].map(k => settings[k]),
+  settings.windSource === 'boat' ? obs?.t : 0]);
 
 function requestPlan() {
   const mark = activeMark();
@@ -1002,7 +1005,7 @@ function render() {
   const here = pos || activeMark() || state.marks[0];
   if (s && here && modelGap(weather?.points, here.lat, here.lon, Date.now())?.disagree) $('iWindSrc').textContent += ' · modellene uenige';
   const cur = s ? Math.hypot(...s.cur) : 0;
-  $('iCur').textContent = s ? `${(cur / KN).toFixed(1)} kn` : '–';
+  $('iCur').textContent = s && dataGaps(weather?.points, nowMs())?.current !== 'none' ? `${(cur / KN).toFixed(1)} kn` : '–';
   const shift = state.shift;
   $('iShift').textContent = shift != null && Math.abs(shift) >= 3 ? `${shift > 0 ? 'LØFT' : 'HEADER'} ${Math.abs(shift)}°` : s && cur > 0.02 ? `mot ${deg(Math.atan2(s.cur[0], s.cur[1]) * 180 / Math.PI)}` : '';
 
@@ -1021,6 +1024,10 @@ function render() {
   if (plan?.shallow) warnings.push('⚠ Fant ingen rute med 2,5 m dybde. Ruten tar ikke hensyn til grunner – sjekk kartet');
   if (landInfo && !landInfo.depth) warnings.push('Dybdedata mangler: ruten tar ikke hensyn til grunner');
   if (weatherError) warnings.push(weatherError);
+  const gaps = dataGaps(weather?.points, nowMs(), plan?.ok ? plan.points[plan.points.length - 1].t : nowMs());
+  if (gaps?.beyond) warnings.push('⚠ Ruten går forbi slutten på værvarselet: vinden holdes på siste verdi');
+  if (gaps?.current === 'none') warnings.push('Ingen strømdata: ruten regner uten strøm');
+  if (gaps?.current === 'partial') warnings.push('Strøm mangler noen steder (regnes som null der)');
   if (weather && Date.now() - weather.t > 45 * 60000) warnings.push(`Værvarselet er ${Math.round((Date.now() - weather.t) / 60000)} min gammelt`);
   if (pos?.source === 'gps' && Date.now() - pos.t > 10000) warnings.push('GPS har ikke oppdatert på over 10 sekunder');
   if (pos?.source === 'demo') warnings.push('SIMULATOR');

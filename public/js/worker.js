@@ -1,6 +1,6 @@
 // Ruting kjører her (i en egen tråd på telefonen), så skjermen ikke hakker.
 import { plan } from './router.js';
-import { makeField } from './wind.js';
+import { makeField, dataGaps } from './wind.js';
 import { makeLand, OPEN_WATER } from './land.js';
 import { destination, distance } from './geo.js';
 import { makeShadow, adjustField } from './shadow.js';
@@ -33,7 +33,7 @@ async function brief({ points, obs, start, legs, t0, opts }) {
     if (other) scenarios.push({ id: 'icon', name: 'DWD ICON', field: wrap(other) });
     const runs = [];
     for (const s of scenarios) {
-      runs.push({ id: s.id, name: s.name, legs: courseRun({ start, legs, field: s.field, land, opts, t0 }) });
+      runs.push({ id: s.id, name: s.name, legs: courseRun({ start, legs, field: s.field, land, opts: { ...opts, until: dataGaps(points, t0)?.end }, t0 }) });
       self.postMessage({ done: runs.length, total: scenarios.length, legs: assess(runs), runs, second: !!other });
     }
   } catch (err) {
